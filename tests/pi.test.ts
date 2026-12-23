@@ -3248,6 +3248,14 @@ test('a question waits until a message sent mid-turn has its answer', async (t) 
             .find((tool) => tool.name === 'send_message')!
             .execute({ text: 'Starting the synthetic task.', intent: 'handoff' });
           const ask = input.tools.find((tool) => tool.name === 'ask_user')!;
+          await input.tools
+            .find((tool) => tool.name === 'task')!
+            .execute({
+              action: 'message',
+              botId: randomUUID(),
+              request: steeredId,
+              body: 'Synthetic note',
+            });
           const question = { question: 'Which synthetic address?' };
           asks.push(String(await ask.execute(question).catch((error) => error.message)));
           input.onEvent({ type: 'message_start' });
@@ -3268,6 +3276,7 @@ test('a question waits until a message sent mid-turn has its answer', async (t) 
     ...context(directory),
     turnId: randomUUID(),
     prompt: 'Draft the synthetic email',
+    task: async () => ({ sent: true }),
     takeMessages: async () =>
       taken
         ? []
