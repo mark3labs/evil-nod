@@ -39,7 +39,7 @@ jobs:
   plan:
     name: Check release prerequisites
     if: github.repository == 'n8n-io/nod' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     environment:
       name: release
@@ -438,7 +438,7 @@ jobs:
     name: Build the Windows runtime
     needs: plan
     if: needs.plan.outputs.release_needed == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     env:
       NOD_RUNTIME_ASSETS: .local/windows-runtime-assets
@@ -511,7 +511,7 @@ jobs:
     name: Check Windows updates
     needs: plan
     if: needs.plan.outputs.release_needed == 'true'
-    runs-on: windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 45
     environment:
       name: release
@@ -560,7 +560,7 @@ jobs:
     name: Package and check the Windows installer
     needs: plan
     if: needs.plan.outputs.release_needed == 'true'
-    runs-on: windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 90
     environment:
       name: release
@@ -664,7 +664,7 @@ jobs:
     name: Verify uploaded assets and prepare the release
     needs: [plan, images, mac, mac-checks, windows, windows-checks, linux]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.images.result == 'success' || needs.images.result == 'skipped') && needs.mac.result == 'success' && needs.mac-checks.result == 'success' && needs.windows.result == 'success' && needs.windows-checks.result == 'success' && needs.linux.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     environment: release
     env:

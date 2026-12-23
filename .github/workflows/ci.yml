@@ -20,7 +20,7 @@ jobs:
     name: Delete Git notes
     needs: checks
     if: ${{ !cancelled() && github.repository == 'n8n-io/nod' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
       contents: write
@@ -37,7 +37,7 @@ jobs:
 
   checks:
     name: Checks, tests and build
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     outputs:
       types: ${{ steps.scope.outputs.types }}
@@ -234,7 +234,7 @@ jobs:
     name: Container and self-host checks
     needs: checks
     if: needs.checks.outputs.images == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 60
     steps:
       - name: Check out source
@@ -274,9 +274,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             arch: arm64
-          - os: macos-15-intel
+          - os: blacksmith-6vcpu-macos-15
             arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
@@ -310,7 +310,7 @@ jobs:
     name: Windows setup and installer
     needs: checks
     if: needs.checks.outputs.windows == 'true'
-    runs-on: windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 35
     env:
       CI: 'true'
@@ -408,7 +408,7 @@ jobs:
     name: Windows startup and responsiveness
     needs: checks
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || needs.checks.outputs.windows_smoke == 'true'
-    runs-on: windows-2025
+    runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 75
     env:
       CI: 'true'
@@ -484,7 +484,7 @@ jobs:
 
   secrets:
     name: Secret scanning
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - name: Check out complete history
