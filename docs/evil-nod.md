@@ -14,6 +14,12 @@ Use **Evil Settings → Permissions** for defaults, **Apps** for account and too
 
 The resolver checks the execution context, then the tool, account and global policy. An inherited auto-approval applies only to tools explicitly included for that account binding and tool definition. A new tool or changed binding does not inherit that grant. Scheduled and background work default to standard behavior.
 
+### Bot collaboration
+
+`GET /api/evil/collaboration` returns the owner's revision, directional rules and event history. `PUT` replaces the rules using that revision (`null` on first save). Reload after HTTP 409. Messages and native tasks default to **Ask** independently. Only **Automatic** allows a bot to initiate that kind of collaboration without asking. Both bots must be active and belong to the owner.
+
+`composition.ts` initializes storage and exposes rules to the bot list. Runtime prompt, tools and reporting distinguish notes from assignments. `tasks.ts` records both assistant messages and the event in one locked transaction. `thread.ts` handles stop, provenance and retry fencing; `owner-instructions.ts` anchors trust to the originating chat. Bot settings, bot chat and chat rows mount the fork UI. The originating owner message groups the exchange. Each group allows up to 20 events across all bot pairs and both kinds of collaboration.
+
 ## Set up a fresh clone
 
 With `origin` pointing to `mark3labs/evil-nod`, run these commands once per clone. Git keeps the extra remote, default push destination and conflict resolution history local.

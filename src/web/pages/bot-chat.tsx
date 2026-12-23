@@ -5,6 +5,7 @@ import { Button, Notice } from '../ui/ui';
 import { ChatTop } from '../components/bots';
 import { ChatBot, type Bot } from '../lib/bots';
 import { streamsForChat, type ActiveStream } from '../lib/streams';
+import { CollaborationProvider, useCollaboration } from '../evil/collaboration';
 import { Chat } from './chat';
 
 const loadedPages = new Map<string, MessageHistoryPage>();
@@ -67,7 +68,8 @@ export function BotChat({
         .map((turn) => turn.id)
         .join()
     : '';
-  const version = `${chatTurns.map((turn) => `${turn.id}${turn.status}`).join()}:${passedTurns}:${bot.status}:${bot.latestReply?.id ?? ''}:${bot.lastMessage?.text ?? ''}:${bot.question ?? ''}`;
+  const collaboration = useCollaboration(bot.id);
+  const version = `${collaboration.messages.size}:${chatTurns.map((turn) => `${turn.id}${turn.status}`).join()}:${passedTurns}:${bot.status}:${bot.latestReply?.id ?? ''}:${bot.lastMessage?.text ?? ''}:${bot.question ?? ''}`;
   const onLoaded = useRef(onMessagesLoaded);
   onLoaded.current = onMessagesLoaded;
   const activeTurnIds = useRef(new Set<string>());
@@ -148,25 +150,27 @@ export function BotChat({
       )}
       {(page || !failure) && (
         <ChatBot.Provider value={bot.id}>
-          <Chat
-            key={bot.id}
-            chat={bot}
-            ownerId={ownerId}
-            state={scoped}
-            streams={chatStreams}
-            connected={connected}
-            refresh={refresh}
-            visible={visible}
-            toolbarActions={tools}
-            readUnavailable
-            initialFocusMessageId={focusMessageId}
-            onReturnToMemory={onReturnToMemory}
-            onFeedback={onFeedback}
-            requestedMessage={requestedMessage}
-            onRequestHandled={onRequestHandled}
-            requestedAttachment={requestedAttachment}
-            onAttachmentHandled={onAttachmentHandled}
-          />
+          <CollaborationProvider data={collaboration} tasks={state.tasks}>
+            <Chat
+              key={bot.id}
+              chat={bot}
+              ownerId={ownerId}
+              state={scoped}
+              streams={chatStreams}
+              connected={connected}
+              refresh={refresh}
+              visible={visible}
+              toolbarActions={tools}
+              readUnavailable
+              initialFocusMessageId={focusMessageId}
+              onReturnToMemory={onReturnToMemory}
+              onFeedback={onFeedback}
+              requestedMessage={requestedMessage}
+              onRequestHandled={onRequestHandled}
+              requestedAttachment={requestedAttachment}
+              onAttachmentHandled={onAttachmentHandled}
+            />
+          </CollaborationProvider>
         </ChatBot.Provider>
       )}
     </div>

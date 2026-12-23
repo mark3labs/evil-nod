@@ -976,7 +976,7 @@ export function createAgentRuntime(dependencies: {
           )
             reported = true;
           if (name === 'send_message' && (output as ReplyDelivery).withheld) lastNote = '';
-          if (taskAction === 'start' || taskAction === 'reply') {
+          if (taskAction === 'start' || taskAction === 'reply' || taskAction === 'message') {
             if (taskAction === 'reply' || !context.scheduledRun) reported = true;
             taskStartRevision = revision;
             const request = (params as { request?: unknown }).request;

@@ -191,7 +191,9 @@ export async function recentOwnerWords(
   const delegated = taskId
     ? `EXISTS(SELECT 1 FROM tasks d WHERE d.owner_id=$1 AND d.id=$4 AND d.main_message_id IS NOT NULL AND d.bot_id=${currentChat})`
     : 'false';
-  const chat = `CASE WHEN ${delegated} THEN NULL::uuid ELSE ${currentChat} END`;
+  const chat = taskId
+    ? `CASE WHEN ${delegated} THEN (SELECT s.bot_id FROM tasks d JOIN messages s ON s.owner_id=d.owner_id AND s.id=d.source_message_id WHERE d.owner_id=$1 AND d.id=$4) ELSE ${currentChat} END`
+    : currentChat;
   const { rows } = await pool.query<{
     id: string;
     text: string;

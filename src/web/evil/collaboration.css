@@ -1,0 +1,117 @@
+.message.evil-card-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.evil-communication,
+.evil-exchange {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evil-communication {
+  width: min(100%, 34rem);
+  padding: 14px 16px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 16px;
+  background: var(--color-bg-raised);
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.evil-communication:is(:hover, :focus-visible),
+.message-focused .evil-communication {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+.evil-participants,
+.evil-participants > *,
+.evil-exchange > header,
+.evil-thread-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.evil-participants {
+  font-size: var(--text-control);
+  font-weight: 550;
+}
+.evil-participants > * > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.evil-participants button {
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.evil-participants button:hover {
+  text-decoration: underline;
+}
+.evil-body {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.evil-communication .evil-body,
+.evil-progress {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.evil-progress,
+.evil-thread-link,
+.evil-exchange time {
+  color: var(--color-text-secondary);
+  font-size: var(--text-control);
+}
+.evil-progress {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--color-bg-subtle);
+}
+.evil-progress strong {
+  margin-right: 6px;
+}
+.evil-progress[data-status='needs_you'] strong {
+  color: var(--accent);
+}
+.evil-progress[data-status='failed'] strong {
+  color: var(--error);
+}
+.evil-steer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.evil-steer span {
+  grid-column: 1/-1;
+}
+.evil-exchange + .evil-exchange {
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-secondary);
+}
+.evil-exchange > header {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+@media (max-width: 520px) {
+  .evil-thread .work-dialog-head {
+    flex-wrap: wrap;
+    padding-left: 16px;
+  }
+  .evil-thread .work-dialog-title {
+    flex-basis: 100%;
+  }
+  .evil-thread .work-dialog-body {
+    padding: 16px;
+  }
+}

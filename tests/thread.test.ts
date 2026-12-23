@@ -1,3 +1,4 @@
+import type { Collaboration, CollaborationRule } from '../src/shared/evil/collaboration.ts';
 import type { Presentation } from '../src/shared/presentation.ts';
 import {
   choiceAnswerText,
@@ -534,6 +535,8 @@ test(
       configuration: () => ({ ...configuration(), llmReady: chatReady }),
       planningTasks: onboarding.planning,
     });
+    const { registerCollaboration } = await import('../src/server/evil/collaboration.ts');
+    await registerCollaboration(app, db.pool, ownerId);
     onboarding.registerRoutes(app);
     const clearedSessions: string[] = [];
     const tasks = createTasks({
@@ -7094,6 +7097,165 @@ test(
             dependencies.runTurn = run;
             dependencies.settleTask = settle;
             await db.pool.query('DELETE FROM bots WHERE id=$1', [bot]);
+          }
+        },
+      );
+      await t.test(
+        'bot collaboration requires directional opt-in and keeps native tasks tied to the owner request',
+        async () => {
+          await waitFor(settledThread);
+          const url = '/api/evil/collaboration';
+          const collaboration = async (rules?: CollaborationRule[], revision?: string | null) => {
+            const response = rules
+              ? await request('PUT', url, { revision, rules })
+              : await request('GET', url);
+            assert.equal(response.statusCode, 200);
+            return response.json<Collaboration>();
+          };
+          const initial = await collaboration();
+          const from = randomUUID();
+          const to = randomUUID();
+          const note = { action: 'message', botId: to, body: 'Synthetic dispatch note' };
+          const start = {
+            action: 'start',
+            botId: to,
+            title: 'Synthetic dispatch',
+            doneWhen: 'Report ready',
+            brief: 'Synthetic worker instructions',
+          };
+          const run = dependencies.runTurn;
+          const settle = dependencies.settleTask;
+          const workers: RuntimeContext[] = [];
+          const submit = async (text: string, botId = from) => {
+            const source = await thread.submitUserMessage(text, [], { botId });
+            await waitFor(settled(source.turnId));
+            assert.equal(await turnStatus(source.turnId), 'succeeded');
+            return source;
+          };
+          try {
+            await db.pool.query(
+              `INSERT INTO bots(id,owner_id,name,job,model,uid) VALUES
+               ($1,$3,'Dispatch','Send reports','{}',100901),
+               ($2,$3,'Reports','Prepare reports','{}',100902)`,
+              [from, to, ownerId],
+            );
+            dependencies.settleTask = tasks.settle;
+            dependencies.runTurn = async (context) => {
+              if (context.taskContext) {
+                workers.push(context);
+                assert.equal(workers.length, 1);
+                await assert.rejects(context.task!({ ...start, botId: from }));
+                await context.reply('Synthetic report ready');
+                return { status: 'succeeded', completed: 'Synthetic report ready' };
+              }
+              if (context.prompt === 'Check defaults') {
+                await assert.rejects(context.task!(note));
+                await assert.rejects(context.task!(start));
+              } else if (context.bot?.id === to) {
+                await assert.rejects(context.task!({ ...note, botId: from }));
+              } else {
+                await context.task!(note);
+                if (context.prompt === 'Send note and prepare report') await context.task!(start);
+              }
+              return { status: 'succeeded' };
+            };
+            await submit('Check defaults');
+            assert.deepEqual((await collaboration()).events, initial.events);
+            const rules: CollaborationRule[] = [
+              { from, to, message: 'automatic', task: 'automatic' },
+              { from: to, to: from, message: 'disabled', task: 'automatic' },
+            ];
+            const saved = await collaboration(rules, initial.revision);
+            assert.ok(saved.revision);
+            for (const rule of rules)
+              assert.deepEqual(
+                saved.rules.find((r) => r.from === rule.from),
+                rule,
+              );
+            const stale = await request('PUT', url, { revision: initial.revision, rules: [] });
+            assert.equal(stale.statusCode, 409);
+            await submit('Check reverse note', to);
+            const noteSource = await submit('Send note only');
+            const first = (await collaboration()).events;
+            assert.equal(first.length, 1);
+            assert.equal(first[0]!.taskId, null);
+            assert.equal(first[0]!.group, noteSource.messageId);
+            const source = await submit('Send note and prepare report');
+            await waitFor(async () => workers.length > 0 && (await settledThread()));
+            assert.equal(workers.length, 1);
+            const worker = workers[0]!;
+            assert.equal(await turnStatus(worker.turnId), 'succeeded');
+            assert.equal(worker.bot?.id, to);
+            const { events } = await collaboration();
+            assert.equal(events.length, 3);
+            const group = events.filter((event) => event.group === source.messageId);
+            assert.equal(group.length, 2);
+            assert.equal(group.find((event) => event.taskId === null)?.body, note.body);
+            const taskId = group.find((event) => event.taskId)?.taskId;
+            assert.ok(taskId);
+            assert.equal(worker.sessionId, taskId);
+            assert.equal(worker.taskContext?.id, taskId);
+            const task = (await tasks.read()).find((item) => item.id === taskId);
+            assert.ok(task);
+            assert.equal(task.botId, to);
+            assert.equal(task.delegation, undefined);
+            const reports = await db.pool.query(
+              'SELECT bot_id,speaker_bot_id,text FROM messages WHERE owner_id=$1 AND reply_to_message_id=$2',
+              [ownerId, group.find((e) => e.taskId)?.sentId],
+            );
+            assert.deepEqual(reports.rows, [
+              { bot_id: from, speaker_bot_id: to, text: 'Synthetic report ready' },
+            ]);
+            const origin = await db.pool.query(
+              'SELECT source_message_id FROM tasks WHERE owner_id=$1 AND id=$2',
+              [ownerId, taskId],
+            );
+            assert.equal(origin.rows[0].source_message_id, source.messageId);
+            const { recentOwnerWords } = await import('../src/server/owner-instructions.ts');
+            const { words } = await recentOwnerWords(
+              db.pool,
+              ownerId,
+              worker.threadId,
+              [],
+              taskId,
+              worker.turnId,
+            );
+            assert.ok(
+              words.userMessages.some(
+                (message) =>
+                  message.id === source.messageId &&
+                  message.text === 'Send note and prepare report',
+              ),
+            );
+            assert.ok(
+              !words.userMessages.some(
+                (message) => message.text === note.body || message.text === start.brief,
+              ),
+            );
+            for (const event of events) {
+              assert.equal(event.from, from);
+              assert.equal(event.to, to);
+              const { rows } = await db.pool.query(
+                `SELECT id,bot_id FROM messages WHERE owner_id=$1 AND thread_id=$2 AND role='assistant' AND id IN ($3,$4)`,
+                [ownerId, worker.threadId, event.sentId, event.receivedId],
+              );
+              assert.equal(rows.find((row) => row.id === event.sentId)?.bot_id, from);
+              assert.equal(rows.find((row) => row.id === event.receivedId)?.bot_id, to);
+            }
+            assert.equal(
+              (
+                await db.pool.query(
+                  `SELECT 1 FROM messages WHERE owner_id=$1 AND turn_id IN ($2,$3) AND bot_id IS NULL`,
+                  [ownerId, source.turnId, worker.turnId],
+                )
+              ).rowCount,
+              0,
+            );
+          } finally {
+            dependencies.runTurn = run;
+            dependencies.settleTask = settle;
+            await collaboration(initial.rules, (await collaboration()).revision);
+            await db.pool.query('DELETE FROM bots WHERE id IN ($1,$2)', [from, to]);
           }
         },
       );
