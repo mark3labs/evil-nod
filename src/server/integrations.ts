@@ -33,7 +33,7 @@ import { bundledApps } from './app-catalog.ts';
 import { afterRollback, transaction } from './transaction.ts';
 import type { WorkAdmission } from './work-admission.ts';
 import type { SiteIcon } from '../ports/link-preview.ts';
-import { withTurnLock, type TurnRef } from './thread.ts';
+import type { TurnRef } from './thread.ts';
 import { permissionTarget } from './evil/permissions.ts';
 import { noMailCheck, privateEmailResult, type MailCheck } from './integration-result.ts';
 import type { ObservationQuery } from '../ports/proactivity.ts';
@@ -1726,10 +1726,11 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
         );
       return cache;
     };
+    const lock = turn ? (await import('./thread.ts')).withTurnLock : undefined;
     row.permission_tools = verifyOnly
       ? await save()
       : await transaction(
-          (client) => (turn ? withTurnLock(turn.turnId, save, client) : save(client)),
+          (client) => (turn && lock ? lock(turn.turnId, save, client) : save(client)),
           pool,
           signal,
         );
