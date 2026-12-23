@@ -85,6 +85,14 @@ jobs:
         run: |
           cp deployment/evil/compose.yaml deployment/self-host/compose.yaml
           node deployment/self-host/check.mjs
+      - name: Verify upgrade from the latest stable Evil Nod release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | grep -Ex 'evil-v[0-9]+\.[0-9]+\.[0-9]+' | sort -Vr | head -n 1)
+          [[ -n "$previous" ]] || { echo 'No stable Evil Nod release found.' >&2; exit 1; }
+          unset GH_TOKEN
+          NOD_UPGRADE_FROM="${previous#evil-v}" node deployment/self-host/check.mjs
       - name: Push architecture tags
         if: inputs.publish || github.event_name == 'push'
         env:
