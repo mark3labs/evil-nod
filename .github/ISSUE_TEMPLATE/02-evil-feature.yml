@@ -1,0 +1,38 @@
+name: Evil Nod feature request
+description: Propose a feature for the Evil Nod fork.
+title: 'feat(evil): '
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Use synthetic examples only. Do not include secrets, private data or vulnerabilities. Follow the [security policy](https://github.com/mark3labs/evil-nod/blob/evil/SECURITY.md) for private reports.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: Who needs this, what is missing today, and why does it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Release requirements
+      description: Describe the expected behavior, including access and privacy boundaries.
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Suggested implementation order
+      description: Identify reusable Nod capabilities and where fork-specific changes should live.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance scenarios and verification
+      description: Give concrete examples of success, failure and isolation between users or conversations.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope limits and references
+      description: What can wait, and which related issues or resources are useful?
