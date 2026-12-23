@@ -9114,6 +9114,57 @@ describe('persisted setting analytics privacy', { skip: !process.env.TEST_DATABA
     return { database, captured, analytics, owner, changes };
   }
 
+  test('app permissions isolate owners, reject stale writes and never expand grants to new tools', async (t) => {
+    const { registerPermissions, permissionTarget, resolvePermission, createPermissionStore } =
+      await import('../src/server/evil/permissions.ts');
+    const { defaultPermissions } = await import('../src/shared/evil/permissions.ts');
+    const { database, owner } = await fixture(t);
+    const app = Fastify();
+    t.after(() => app.close());
+    const key = randomBytes(32).toString('base64url');
+    registerLocalAccess(app, 4399, { key, bearer: true });
+    await registerPermissions(app, database, owner);
+    const url = '/api/evil/permissions';
+    const headers = { host: 'localhost:4399', authorization: `Bearer ${key}` };
+    const target = permissionTarget('connection', 'original', 'send', 'v1');
+    const settings = defaultPermissions();
+    settings.policy = 'auto';
+    settings.accounts[target.account] = { policy: 'inherit', tools: { [target.tool]: 'inherit' } };
+    const payload = { revision: null, settings };
+    assert.equal(
+      (await app.inject({ method: 'PUT', url, headers: { host: headers.host }, payload }))
+        .statusCode,
+      401,
+    );
+    const save = () => app.inject({ method: 'PUT', url, headers, payload });
+    const writes = await Promise.all([save(), save()]);
+    assert.deepEqual(writes.map((r) => r.statusCode).sort(), [200, 409]);
+    const current = (await app.inject({ url, headers })).json();
+    const other = createPermissionStore(database, 'other-owner');
+    assert.deepEqual((await other.read()).settings, defaultPermissions());
+    await assert.rejects(other.save(current.revision, settings), { statusCode: 409 });
+    assert.equal(resolvePermission(current.settings, 'conversation', target).policy, 'auto');
+    for (const changed of [
+      permissionTarget('connection', 'replacement', 'send', 'v1'),
+      permissionTarget('connection', 'original', 'delete', 'v1'),
+      permissionTarget('connection', 'original', 'send', 'v2'),
+    ]) {
+      assert.equal(resolvePermission(current.settings, 'conversation', changed).policy, 'standard');
+    }
+    assert.equal(resolvePermission(current.settings, 'schedule', target).policy, 'standard');
+    settings.accounts[target.account].policy = 'ask';
+    assert.equal(resolvePermission(settings, 'task', target).policy, 'ask');
+    settings.accounts[target.account].tools[target.tool] = 'deny';
+    assert.equal(resolvePermission(settings, 'task', target).policy, 'deny');
+    const store = createPermissionStore(database, owner);
+    await store.save(current.revision, defaultPermissions());
+    await assert.rejects(store.save(current.revision, current.settings), { statusCode: 409 });
+    assert.equal(
+      resolvePermission((await store.read()).settings, 'conversation', target).policy,
+      'standard',
+    );
+  });
+
   test("survey eligibility counts the owner's distinct UTC message days across conversations", async (t) => {
     const { createAccountStore } = await import('../src/server/account-store.ts');
     const f = await fixture(t, 'America/Los_Angeles');

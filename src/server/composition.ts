@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { registerPermissions } from './evil/permissions.ts';
 import { transaction, afterCommit } from './transaction.ts';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -3596,6 +3597,7 @@ async function initializeApplication(
   vaultAccess.registerRoutes(app);
   adapters.integrationBrowser?.registerRoutes(app);
   integrations.registerRoutes(app);
+  await registerPermissions(app, pool, ownerId);
   localFiles.registerRoutes(app);
   computerUse.registerRoutes(app);
   chromeBrowser.registerRoutes(app);
