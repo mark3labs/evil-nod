@@ -8,6 +8,11 @@
     "node": ">=24.21.0"
   },
   "scripts": {
+    "evil:status": "node scripts/evil/fork.mjs status",
+    "evil:diff": "node scripts/evil/fork.mjs diff",
+    "evil:check": "node scripts/evil/fork.mjs check",
+    "evil:sync": "node scripts/evil/fork.mjs sync",
+    "evil:patch": "node scripts/evil/fork.mjs patch",
     "dev": "node scripts/start.mjs",
     "dev:server": "tsx watch src/server/index.ts",
     "style-guide": "vite --open /style-guide.html",

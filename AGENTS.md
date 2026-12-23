@@ -2,6 +2,8 @@
 
 How Nod works is in the docs site, whose pages live in `docs/src/content/docs` (start with [architecture](docs/src/content/docs/how-it-works/architecture.mdx) and [Trust and Vault](docs/src/content/docs/trust/index.mdx)). Development and checks are in [CONTRIBUTING](CONTRIBUTING.md). This file holds only the rules every change follows.
 
+For fork work, follow [Evil Nod conventions](docs/evil-nod.md), including branch selection and patch separation.
+
 ## Rules
 
 - Do not push, deploy or publish without explicit authorization.
