@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { botIdOf } from './lib/bots';
+import { evilSection } from './evil/routes';
 import { useAppState } from './hooks/use-app-state';
 import { prefetchPageData } from './hooks/use-page-data';
 import { useBrowserNotifications } from './hooks/use-browser-notifications';
@@ -165,8 +166,8 @@ function AuthenticatedApp({
     openFeedback();
     onFeedbackHandled();
   }, [feedbackRequest, onFeedbackHandled]);
-  const evilOpen = path === '/evil-settings';
-  const settingsOpen = evilOpen || isSettingsPage(path);
+  const evilOpen = evilSection(path);
+  const settingsOpen = !!evilOpen || isSettingsPage(path);
   const [settingsMounted, setSettingsMounted] = useState(settingsOpen && !evilOpen);
   useEffect(() => {
     if (settingsOpen && !evilOpen) setSettingsMounted(true);
@@ -226,7 +227,7 @@ function AuthenticatedApp({
   };
   const openSettings = (tab: AccountTab, trigger?: HTMLElement) => {
     const current = window.location.pathname;
-    if (!isSettingsPage(current) && current !== '/evil-settings' && current !== '/memory')
+    if (!isSettingsPage(current) && !evilSection(current) && current !== '/memory')
       settingsReturn.current = {
         path: current,
         trigger:
@@ -294,7 +295,13 @@ function AuthenticatedApp({
       )
         return;
       const url = new URL(link.href);
-      if (url.origin !== window.location.origin || url.search || url.hash) return;
+      if (url.origin !== window.location.origin || url.hash) return;
+      if (evilSection(url.pathname)) {
+        event.preventDefault();
+        navigate(url.pathname + url.search);
+        return;
+      }
+      if (url.search) return;
       if (botIdOf(url.pathname)) {
         event.preventDefault();
         navigate(url.pathname);
@@ -419,7 +426,7 @@ function AuthenticatedApp({
             onReturnToMemory={memorySource ? () => openSettings('Memory') : undefined}
             settings={
               evilOpen ? (
-                <EvilSettings onClose={closeSettings} />
+                <EvilSettings section={evilOpen.label} onClose={closeSettings} />
               ) : (
                 (settingsMounted || settingsOpen) && (
                   <AccountSettings
@@ -495,7 +502,7 @@ function AccountApp({
     if (!sessionState.loading && (!session?.user || !session.settings)) desktopRendererReady();
   }, [sessionState.loading, session?.user, session?.settings]);
   useLayoutEffect(() => {
-    if (sessionState.loading || !session?.user) return;
+    if (sessionState.loading || !session?.user || evilSection(path)) return;
     const secure = /^\/payments\/[^/]+\/?$/.test(path) || path === '/browser';
     if (path === '/memory' && session.settings?.onboardingCompleted) return;
     capturePageview(

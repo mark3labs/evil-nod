@@ -82,6 +82,7 @@ export interface MessageApproval {
   body?: string;
   bodyCut?: true;
   cardQuestion?: string;
+  permissionTarget?: { account: string; tool: string };
   reason?: AskReason;
   trustCheck?: TrustCheck;
 }

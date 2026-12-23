@@ -1,4 +1,6 @@
 import { homedir } from 'node:os';
+import { createPermissionCatalog } from './evil/catalog.ts';
+import { permissionReview } from './evil/review.ts';
 import { registerPermissions } from './evil/permissions.ts';
 import { transaction, afterCommit } from './transaction.ts';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
@@ -1890,6 +1892,7 @@ async function initializeApplication(
       });
     return feedbackDrafts;
   };
+  const permissionCatalog = createPermissionCatalog(integrations);
   let trust!: ReturnType<typeof createTrust>;
   const approvalTargets = createApprovalTargetVerifier({
     pool,
@@ -2090,13 +2093,32 @@ async function initializeApplication(
                                       );
                                     })
                                 : args;
+                              let confirmedBinding = verifiedBinding;
+                              if (
+                                !isLocalFilesAction(action) &&
+                                typeof args.connectionId === 'string'
+                              ) {
+                                const current = await permissionCatalog.unlisted(
+                                  args.connectionId,
+                                  action,
+                                );
+                                if (
+                                  provenance.details?.permissionAccount &&
+                                  current?.account !== provenance.details.permissionAccount
+                                )
+                                  throw Object.assign(
+                                    new Error('The connected account changed after confirmation.'),
+                                    { notRun: true },
+                                  );
+                                confirmedBinding ??= current?.binding;
+                              }
                               const result = await integrations.executeApproved(
                                 ownerId,
                                 action,
                                 ready,
                                 turn,
                                 provenance.signal,
-                                verifiedBinding,
+                                confirmedBinding,
                                 validateCalendar,
                               );
                               await ledger.action(
@@ -3391,8 +3413,26 @@ async function initializeApplication(
               ...('tool' in connectedDetails ? { mcpTool: connectedDetails.tool } : {}),
             }
           : rawTrustArgs;
-        const verdict = await trust.check(turn, action, trustArgs, options.signal);
         const prepared = resolved ?? (await prepare());
+        const permission = isLocalFilesAction(action)
+          ? undefined
+          : await permissionReview(
+              pool,
+              ownerId,
+              permissionCatalog,
+              origin,
+              action,
+              prepared,
+              connectedDetails,
+            );
+        const verdict = await trust.check(
+          turn,
+          action,
+          trustArgs,
+          options.signal,
+          undefined,
+          permission,
+        );
         const confirmationSession = approvalTargets.createConfirmationSession({
           turn,
           action,
@@ -3408,6 +3448,22 @@ async function initializeApplication(
           admit: options.admit,
           signal: options.signal,
           validate: async (client) => {
+            if (permission) {
+              await permission.validate(client);
+              if (
+                (await integrations.binding(permission.connectionId, client)) !== permission.binding
+              )
+                throw Object.assign(
+                  new Error(
+                    `This connected account changed before ${verdict.confirm ? 'confirmation' : 'execution'}.`,
+                  ),
+                  {
+                    notRun: true,
+                  },
+                );
+              if (permission.policy === 'auto')
+                await validateInstructionRevision(client, ownerId, verdict.instructionRevision);
+            }
             if (confirmationSession.verifiedInstructionRevision)
               await validateInstructionRevision(
                 client,
@@ -3429,7 +3485,7 @@ async function initializeApplication(
           run: async () => {
             const result = await executeApp(
               prepared,
-              confirmationSession.executionBinding,
+              confirmationSession.executionBinding ?? permission?.binding,
               !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action',
             );
             await ledger.action(
@@ -3442,7 +3498,18 @@ async function initializeApplication(
             return result;
           },
           details: verdict.confirm ? askedBecause(verdict) : {},
-          prepareConfirmation: confirmationSession.prepareConfirmation,
+          prepareConfirmation: async () => ({
+            ...(await confirmationSession.prepareConfirmation()),
+            ...(permission
+              ? {
+                  permissionRevision: permission.revision,
+                  permissionAccount: permission.account,
+                  ...(permission.known
+                    ? { permissionTarget: { account: permission.account, tool: permission.tool } }
+                    : {}),
+                }
+              : {}),
+          }),
         });
         return result;
       },
@@ -3597,7 +3664,7 @@ async function initializeApplication(
   vaultAccess.registerRoutes(app);
   adapters.integrationBrowser?.registerRoutes(app);
   integrations.registerRoutes(app);
-  await registerPermissions(app, pool, ownerId);
+  await registerPermissions(app, pool, ownerId, permissionCatalog);
   localFiles.registerRoutes(app);
   computerUse.registerRoutes(app);
   chromeBrowser.registerRoutes(app);

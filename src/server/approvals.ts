@@ -1,3 +1,4 @@
+import { createPermissionStore } from './evil/permissions.ts';
 import { randomUUID } from 'node:crypto';
 import { toUSVString } from 'node:util';
 import type { PoolClient } from 'pg';
@@ -32,6 +33,14 @@ import {
   type InstructionChange,
   type OwnerInstructions,
 } from './owner-instructions.ts';
+
+function actionDetails(details: Record<string, unknown>, formatting = false) {
+  const copy = { ...details };
+  delete copy.permissionTarget;
+  delete copy.permissionRevision;
+  if (formatting) delete copy.permissionAccount;
+  return copy;
+}
 
 export interface ApprovalExecutionContext {
   threadId: string;
@@ -401,7 +410,7 @@ export async function createApprovals(
     options: {
       allowed?: boolean;
       run?: () => Promise<unknown>;
-      details?: Record<string, unknown>;
+      details?: Record<string, unknown> & { permissionTarget?: { account: string; tool: string } };
       prepareConfirmation?: () => Promise<Record<string, unknown>>;
       signal?: AbortSignal;
       sourceMessageId?: string | null;
@@ -794,7 +803,7 @@ export async function createApprovals(
               ...(details || (replacesInstruction && instructionChange)
                 ? {
                     details: {
-                      ...(details ? JSON.parse(details) : {}),
+                      ...(details ? actionDetails(JSON.parse(details), true) : {}),
                       ...(replacesInstruction && instructionChange
                         ? { scheduleDefinition: instructionChange.after }
                         : {}),
@@ -898,7 +907,7 @@ export async function createApprovals(
       turnId: turn.turnId,
       sourceMessageId: proposal.authorMessageId,
       signal: options.signal,
-      ...(options.details ? { details: options.details } : {}),
+      ...(options.details ? { details: actionDetails(options.details) } : {}),
       ...(expectedRevision === undefined ? {} : { expectedRevision }),
       ...(allowed && options.basis ? { basis: options.basis } : {}),
       ...(instructionChange ? { instructionChange: instructionChange } : {}),
@@ -1065,6 +1074,11 @@ export async function createApprovals(
       ).rows[0];
       if (!selected) return undefined;
       const refused = await (async () => {
+        if (selected.details && 'permissionRevision' in selected.details)
+          await createPermissionStore(pool, ownerId).validate(
+            client,
+            selected.details.permissionRevision,
+          );
         if (selected.instruction_change)
           await validateInstructionChange(client, ownerId, selected.instruction_change);
         return preflight?.(
@@ -1098,7 +1112,7 @@ export async function createApprovals(
           turnId,
           sourceMessageId: approval.source_message_id,
           signal,
-          ...(approval.details ? { details: approval.details } : {}),
+          ...(approval.details ? { details: actionDetails(approval.details) } : {}),
           ...(approval.instruction_change
             ? {
                 instructionChange: {

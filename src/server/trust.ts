@@ -1,3 +1,4 @@
+import type { AppPermission } from './evil/review.ts';
 import { logFailure } from './failure-log.ts';
 import type { Pool } from 'pg';
 import type { DecisionModel, DecisionQuestion, ModelReview } from '../ports/decisions.ts';
@@ -114,6 +115,7 @@ export function createTrust(options: {
     change?: Pick<InstructionChange, 'before' | 'changes' | 'after'> & {
       evidence?: OwnerInstructions;
     },
+    permission?: AppPermission,
   ): Promise<
     | {
         confirm: false;
@@ -134,6 +136,12 @@ export function createTrust(options: {
     signal?.throwIfAborted();
     const origin = await turnOrigin(turn.turnId);
     if (!origin) throw new Error('This turn is no longer running.');
+    if (permission?.policy === 'deny') {
+      await withTurnLock(turn.turnId, (client) => permission.record(client, 'Denied'));
+      throw Object.assign(new Error('The owner denied this app operation in Evil Settings.'), {
+        notRun: true,
+      });
+    }
     const instruction = origin.scheduleInstruction;
     const context = async () => {
       if (origin.source === 'schedule') validateScheduledInstructions(instruction);
@@ -203,7 +211,7 @@ export function createTrust(options: {
           : {}),
       },
     };
-    const { words } = captured;
+    const words = { ...captured.words };
     let previousEvidence = change?.evidence;
     let replacementNeedsApproval = false;
     if (previousEvidence) {
@@ -219,6 +227,11 @@ export function createTrust(options: {
         replacementNeedsApproval = true;
       }
     }
+    const grant =
+      permission?.policy === 'auto' && permission.known && !change && !action.startsWith('NOD_')
+        ? `Evil Settings: allow this specific connected tool on this account without asking, subject to all explicit owner restrictions and conditions. This does not authorize unrelated operations or override requests to ask first.`
+        : undefined;
+    if (grant) words.userRules = [words.userRules, grant].filter(Boolean).join('\n');
     const rules = words.userRules;
     const encodedArgs = JSON.stringify(args);
     const input = JSON.parse(
@@ -300,15 +313,16 @@ export function createTrust(options: {
       ...(rules || 'currentRules' in args ? [rulesInstructions] : []),
     ].join('\n');
     let failure: { error: unknown } | undefined;
-    const answer = replacementNeedsApproval
-      ? { run: false }
-      : await review(instructions, input, signal, undefined, trustResponseSchema(sources)).catch(
-          (error: unknown) => {
-            failure = { error };
-            if (!signal?.aborted) logFailure('trust_check_failed', error);
-            return undefined;
-          },
-        );
+    const answer =
+      replacementNeedsApproval || permission?.policy === 'ask'
+        ? { run: false }
+        : await review(instructions, input, signal, undefined, trustResponseSchema(sources)).catch(
+            (error: unknown) => {
+              failure = { error };
+              if (!signal?.aborted) logFailure('trust_check_failed', error);
+              return undefined;
+            },
+          );
     signal?.throwIfAborted();
     unchanged();
     const evaluated = evaluateTrustBasis(
@@ -320,6 +334,21 @@ export function createTrust(options: {
       { replacesInstruction },
     );
     const basis = evaluated.basis;
+    const verdict = (answer as { run?: unknown } | undefined)?.run;
+    if (permission && permission.policy !== 'standard') {
+      await withTurnLock(turn.turnId, (client) =>
+        permission.record(
+          client,
+          basis
+            ? 'Allowed by review'
+            : failure
+              ? 'Review failed'
+              : verdict === false
+                ? 'Confirmation required'
+                : 'Review inconclusive',
+        ),
+      );
+    }
     const instructionChange = change
       ? {
           instructionChange: structuredClone({
@@ -340,7 +369,6 @@ export function createTrust(options: {
           }),
         }
       : {};
-    const verdict = (answer as { run?: unknown } | undefined)?.run;
     if (!basis && !failure && verdict !== false)
       logFailure('trust_check_unusable', {
         name: 'TrustCheckUnusable',
@@ -398,7 +426,8 @@ export function createTrust(options: {
       );
     }
     const asked: { reason: TrustReason; trustCheck?: TrustCheck } =
-      rules && (answer as { rule?: unknown } | undefined)?.rule === true
+      permission?.policy === 'ask' ||
+      (rules && (answer as { rule?: unknown } | undefined)?.rule === true)
         ? { reason: 'rule' }
         : origin.source === 'event'
           ? { reason: 'background' }

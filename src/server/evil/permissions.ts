@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { createPermissionCatalog } from './catalog.ts';
+import type { Pool, PoolClient } from 'pg';
 import {
   defaultPermissions,
   permissionSettings,
@@ -43,7 +44,46 @@ export function createPermissionStore(pool: Pool, ownerId: string) {
     async initialize() {
       await pool.query(`CREATE TABLE IF NOT EXISTS evil_permissions (
         owner_id text PRIMARY KEY, revision uuid NOT NULL, settings jsonb NOT NULL
+      );CREATE TABLE IF NOT EXISTS evil_permission_history (
+        owner_id text NOT NULL, id bigint GENERATED ALWAYS AS IDENTITY, at timestamptz NOT NULL DEFAULT now(),
+        decision jsonb NOT NULL, PRIMARY KEY(owner_id,id)
       )`);
+    },
+    async validate(client: PoolClient, revision: string | null) {
+      const result = await client.query(
+        'SELECT revision FROM evil_permissions WHERE owner_id=$1 FOR SHARE',
+        [ownerId],
+      );
+      if ((result.rows[0]?.revision ?? null) !== revision)
+        throw Object.assign(new Error('App permissions changed. Request the action again.'), {
+          notRun: true,
+        });
+    },
+    async record(
+      client: PoolClient,
+      decision: {
+        account: string;
+        tool: string;
+        context: PermissionContext;
+        policy: string;
+        source: string;
+      },
+    ) {
+      await client.query('INSERT INTO evil_permission_history(owner_id,decision) VALUES ($1,$2)', [
+        ownerId,
+        decision,
+      ]);
+      await client.query(
+        `DELETE FROM evil_permission_history WHERE owner_id=$1 AND id <= (SELECT id FROM evil_permission_history WHERE owner_id=$1 ORDER BY id DESC OFFSET 100 LIMIT 1)`,
+        [ownerId],
+      );
+    },
+    async history() {
+      const result = await pool.query(
+        'SELECT at,decision FROM evil_permission_history WHERE owner_id=$1 ORDER BY id DESC LIMIT 100',
+        [ownerId],
+      );
+      return result.rows.map(({ at, decision }) => ({ at, ...decision }));
     },
     async read() {
       const {
@@ -82,13 +122,22 @@ export function createPermissionStore(pool: Pool, ownerId: string) {
 
 const update = z.strictObject({ revision: z.uuid().nullable(), settings: permissionSettings });
 
-export async function registerPermissions(app: FastifyInstance, pool: Pool, ownerId: string) {
+export async function registerPermissions(
+  app: FastifyInstance,
+  pool: Pool,
+  ownerId: string,
+  catalog?: ReturnType<typeof createPermissionCatalog>,
+) {
   const store = createPermissionStore(pool, ownerId);
   await store.initialize();
   const path = '/api/evil/permissions';
   app.get(path, async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return store.read();
+    return {
+      ...(await store.read()),
+      history: await store.history(),
+      catalog: (await catalog?.list()) ?? [],
+    };
   });
   app.put(path, { bodyLimit: 256 * 1024 }, async (request, reply) => {
     const parsed = update.safeParse(request.body);

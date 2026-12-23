@@ -7,6 +7,20 @@ sidebar:
 
 Before Nod runs an action in a connected app, or a step in its browser that could send, submit or change something, the Nod server asks one checker whether you asked for it. For work you request, reads and drafts run by default unless your instructions forbid the action or require confirmation first. Anything else runs only when your words or [your rules](#your-rules) ask for it. Otherwise Nod asks you.
 
+## Evil Nod app permissions
+
+Open **Evil Settings → Permissions** to choose a default for connected app actions. **Standard** keeps Nod’s normal checks. Conversations and tasks use your policy by default. Schedules and background events stay on Standard unless you enable them separately. Proactive exploration remains read-only.
+
+Under **Apps**, search for a connected account or tool. A tool setting takes priority over its account, then the global default. **Inherit** uses the parent setting. **Standard** restores the ordinary check even when the parent grants permission. **Always ask** requests confirmation, including for reads. **Deny** blocks the action.
+
+**Auto-approve** adds a standing owner rule for the selected account and listed tools. Trust still reviews the exact action, arguments and restrictions. It may ask you or refuse the action. This does not grant browser, computer, local file, payment, Vault or settings permissions. An app tool can still send or delete data, so review the tools before confirming a grant.
+
+The list uses recent app and MCP tool definitions. Reopen settings after discovery to refresh it. HTTP and CLI connections list only their exact configured connection checks. Other requests do not inherit automatic grants. A new tool, a changed definition or a different account needs a new grant. If a definition is unavailable, the individual override cannot apply. Use account-level Deny to block all operations for that account.
+
+Select **Save changes** and review the scope before confirming. **Manage permissions for this action** opens settings from eligible confirmation cards. Saving changes invalidates pending app confirmations rather than running them. Ask again for the action you want. **Reset all** restores defaults after saving.
+
+**History** shows the last 100 nonstandard app policy decisions, not proof of execution. It stores no arguments or message content. Account and tool labels may be unavailable after a disconnect or when a catalog expires.
+
 ## Your request covers its steps
 
 Ask for an outcome and Nod takes the steps it needs, in the apps, accounts and websites you named, up to the order, booking or message you asked for. You are not asked about each step on the way, however many calls it takes, such as moving emails in batches or renaming files one by one. Searches, filters and navigation run without confirmation, including a search form that uses POST. A flight search covers airport, date and cabin choices, but does not authorize booking or a traveler profile change. If a coordinate does not identify a control, Nod inspects the page again instead of asking you to approve a vague click.

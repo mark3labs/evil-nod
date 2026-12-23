@@ -1203,7 +1203,12 @@ export async function createDiscoveredConnections(
   }
   const catalogs = new Map<
     string,
-    { at: number; value: Promise<DiscoveredCatalog>; ready?: DiscoveredCatalog }
+    {
+      at: number;
+      value: Promise<DiscoveredCatalog>;
+      ready?: DiscoveredCatalog;
+      current?: DiscoveredCatalog;
+    }
   >();
   async function catalog(
     row: AccountRow,
@@ -1261,11 +1266,17 @@ export async function createDiscoveredConnections(
           : {}),
       };
     })();
-    const entry = { at: Date.now(), value, ready: cached?.ready };
+    const entry = {
+      at: Date.now(),
+      value,
+      ready: cached?.ready,
+      current: undefined as DiscoveredCatalog | undefined,
+    };
     catalogs.set(key, entry);
     void value.then(
       (ready) => {
         entry.ready = ready;
+        entry.current = ready;
       },
       () => {
         if (catalogs.get(key) !== entry) return;
@@ -1590,6 +1601,26 @@ export async function createDiscoveredConnections(
     );
     return { accounts };
   }
+  async function permissionAccounts(connectionId?: string) {
+    const { rows } = await pool.query<AccountRow>(
+      'SELECT * FROM discovered_connections WHERE owner_id=$1 AND NOT reconnect_required AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at',
+      [owner, connectionId ?? null],
+    );
+    return rows.map((row) => ({
+      connectionId: row.id,
+      binding: JSON.stringify([row.account_id, row.paths]),
+      label: [row.display_name ?? apps.get(row.service)?.name ?? row.name, row.account_name]
+        .filter(Boolean)
+        .join(' · '),
+      paths: row.paths.map((path) => {
+        const cached = catalogs.get(JSON.stringify([row.id, row.account_id, path]));
+        const tools =
+          cached && Date.now() - cached.at < catalogMs ? cached.current?.tools : undefined;
+        return { path, tools: tools ?? [] };
+      }),
+    }));
+  }
+
   async function servers(): Promise<ConnectedMcpServer[]> {
     const rows = (
       await pool.query<AccountRow>(
@@ -2019,6 +2050,7 @@ export async function createDiscoveredConnections(
   }
   return {
     apps,
+    permissionAccounts,
     binding,
     approvalDetails,
     analyticsConnections,

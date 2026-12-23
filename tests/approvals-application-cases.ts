@@ -4445,6 +4445,85 @@ export const approvalCases = inParts(
         assert.equal(await drafts(), waiting);
       });
 
+      await inPart(
+        'connected tool permissions stay inside trust and invalidate pending confirmations',
+        async () => {
+          const { defaultPermissions } = await import('../src/shared/evil/permissions.ts');
+          const url = '/api/evil/permissions';
+          const action = 'GMAIL_SEND_EMAIL';
+          const writes = () => integrationFixture.writes.length;
+          const before = writes();
+          const args = {
+            recipient_email: 'permission@example.test',
+            subject: 'Synthetic',
+            body: 'Private synthetic body',
+          };
+          toolSearch = {
+            [action]: {
+              description: 'Send a message',
+              inputSchema: { type: 'object', properties: {} },
+            },
+          };
+          await application.integrations.execute(ownerId, 'SEARCH_TOOLS', { query: action });
+          const initial = (await request('GET', url)).json();
+          const account = initial.catalog.find((a: { tools: { label: string }[] }) =>
+            a.tools.some((t) => t.label === action),
+          );
+          assert.ok(account);
+          const tool = account.tools.find((t: { label: string }) => t.label === action).tool;
+          const settings = defaultPermissions();
+          const entry = (settings.accounts[account.account] = {
+            policy: 'inherit',
+            tools: { [tool]: 'auto' },
+          } as (typeof settings.accounts)[string]);
+          let revision = initial.revision;
+          async function save(value = settings) {
+            const response = await application.app.inject({
+              method: 'PUT',
+              url,
+              headers,
+              payload: { revision, settings: value },
+            });
+            assert.equal(response.statusCode, 200, response.body);
+            revision = response.json().revision;
+          }
+          try {
+            await save();
+            sendReview = () => ({ run: true, source: 'rules' });
+            const granted = await propose(action, args, 'apps');
+            assert.equal(writes(), before + 1);
+            assert.equal((await approvalsFor(granted)).length, 0);
+            entry.tools[tool] = 'ask';
+            await save();
+            const pending = await propose(action, { ...args, subject: 'Ask' }, 'apps');
+            const [card] = await approvalsFor(pending);
+            assert.deepEqual(card.details.permissionTarget, { account: account.account, tool });
+            entry.tools[tool] = 'deny';
+            await save();
+            const accepted = await request('POST', '/api/messages', {
+              text: 'Send',
+              replyToMessageId: card.confirmation_message_id,
+              clientMessageId: randomUUID(),
+              approvalAnswer: { approvalId: card.id, approved: true },
+            });
+            await waitFor(accepted.json().turnId, 'succeeded');
+            assert.equal((await approvalsFor(pending))[0].status, 'expired');
+            const text = `Synthetic denied action ${randomUUID()}`;
+            plans.set(text, { tool: 'apps', action, args: { ...args, subject: 'Denied' } });
+            const blocked = await request('POST', '/api/messages', { text });
+            await waitFor(blocked.json().turnId, 'failed|succeeded');
+            assert.equal(writes(), before + 1);
+            const { history } = (await request('GET', url)).json();
+            assert.equal(history[0].policy, 'Denied');
+            assert.doesNotMatch(JSON.stringify(history), /permission@example|Private synthetic/);
+          } finally {
+            toolSearch = undefined;
+            sendReview = undefined;
+            await save(defaultPermissions());
+          }
+        },
+      );
+
       section = 2;
       await inPart(
         "memory forgets a note or stops saving only after the owner's yes when they didn't ask",

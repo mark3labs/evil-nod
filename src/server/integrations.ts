@@ -904,6 +904,12 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       .map((row) => connectionAnalytics(row.slug));
   }
 
+  function managedBinding(row: ConnectionRow) {
+    return row.account_id && !row.revoked && row.account_active && configurationMatches(row)
+      ? JSON.stringify([row.account_id, row.provider_id, row.configuration_id, row.watch_revision])
+      : undefined;
+  }
+
   async function binding(connectionId: string, client?: PoolClient) {
     const row = (
       await (client ?? pool).query<ConnectionRow>(
@@ -911,15 +917,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
         [configuredOwner, z.uuid().parse(connectionId)],
       )
     ).rows[0];
-    if (row)
-      return row.account_id && !row.revoked && row.account_active && configurationMatches(row)
-        ? JSON.stringify([
-            row.account_id,
-            row.provider_id,
-            row.configuration_id,
-            row.watch_revision,
-          ])
-        : undefined;
+    if (row) return managedBinding(row);
     return options.discovered?.binding(connectionId, client);
   }
 
@@ -1592,7 +1590,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
   const offeredActions = new Set<string>();
   const advertisedSchemas = new Map<
     string,
-    { schema: Record<string, unknown>; cachedAt: number }
+    { schema: Record<string, unknown>; cachedAt: number; bindings: Map<string, string> }
   >();
   const maxCachedSchemas = 500;
   const schemaTtlMs = 15 * 60 * 1000;
@@ -1601,10 +1599,15 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     const fields = schema.inputSchema ?? schema.input_schema ?? schema.parameters;
     return Boolean(fields && typeof fields === 'object' && !Array.isArray(fields));
   }
-  function rememberSchema(action: string, schema: Record<string, unknown>) {
-    if (!hasFullToolSchema(schema)) return;
+  function rememberSchema(action: string, schema: Record<string, unknown>, rows: ConnectionRow[]) {
     advertisedSchemas.delete(action);
-    advertisedSchemas.set(action, { schema, cachedAt: Date.now() });
+    if (!hasFullToolSchema(schema)) return;
+    const bindings = new Map<string, string>();
+    for (const row of rows) {
+      const current = managedBinding(row);
+      if (current && action.startsWith(`${row.slug.toUpperCase()}_`)) bindings.set(row.id, current);
+    }
+    advertisedSchemas.set(action, { schema, cachedAt: Date.now(), bindings });
     if (advertisedSchemas.size > maxCachedSchemas) {
       const oldest = advertisedSchemas.keys().next().value;
       if (oldest !== undefined) advertisedSchemas.delete(oldest);
@@ -1619,6 +1622,47 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     }
     return entry.schema;
   }
+  async function permissionAccounts(connectionId?: string) {
+    const rows = await connectionRows(configuredOwner);
+    const services = knownServices(rows);
+    const managed = rows.flatMap((row) => {
+      const binding = managedBinding(row);
+      if (
+        !binding ||
+        (connectionId && row.id !== connectionId) ||
+        directApps.has(row.slug) ||
+        row.slug === retiredNotionMcp
+      )
+        return [];
+      const tools = Array.from(advertisedSchemas.keys()).flatMap((action) => {
+        const schema = toolSchema(action);
+        if (
+          !schema ||
+          advertisedSchemas.get(action)?.bindings.get(row.id) !== binding ||
+          !/^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/.test(action) ||
+          isLocalFilesAction(action) ||
+          matchingService(action, services) !== row.slug ||
+          (schema.toolkit !== undefined && schema.toolkit !== row.slug) ||
+          (schema.toolSlug !== undefined && schema.toolSlug !== action)
+        )
+          return [];
+        return [{ action, schema }];
+      });
+      return [
+        {
+          connectionId: row.id,
+          binding,
+          label: [serviceInfo(row.slug).name, row.account_email || row.account_name]
+            .filter(Boolean)
+            .join(' · '),
+          tools,
+        },
+      ];
+    });
+    const discovered = (await options.discovered?.permissionAccounts(connectionId)) ?? [];
+    return [...managed, ...discovered];
+  }
+
   async function assertOffered(ownerId: string, action: string, signal?: AbortSignal) {
     assertOwner(ownerId);
     if (offeredActions.has(action) || !provider.configured || provider.connectionBackoff?.())
@@ -1899,7 +1943,8 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
           for (const [action, schema] of Object.entries(found.tools as Record<string, unknown>)) {
             offeredActions.add(action);
             if (schema && typeof schema === 'object')
-              rememberSchema(action, schema as Record<string, unknown>);
+              rememberSchema(action, schema as Record<string, unknown>, targetRows);
+            else advertisedSchemas.delete(action);
           }
           const filteredTools = Object.fromEntries(
             Object.entries(found.tools as Record<string, unknown>).filter(([action]) => {
@@ -3149,6 +3194,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     watchable,
     watchState,
     assertOffered,
+    permissionAccounts,
     toolSchema,
     execute,
     executeApproved,

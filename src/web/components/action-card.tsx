@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ApprovalState, MessageApproval } from '../../shared/contracts';
 import type { AskReason } from '../../shared/trust';
+import { navigate } from '../lib/navigation';
 import { errorMessage } from '../lib/api';
 import { ChoiceBadge, ChoiceCopy } from './choice';
 import { AlertCircle, ArrowDown, Check, LoaderCircle, X } from '../ui/common-icons';
@@ -79,6 +80,26 @@ const askTexts: Record<AskReason, string> = {
   check_failed: 'The action check failed',
   answer_rejected: 'The action check gave no usable answer',
 };
+
+function PermissionLink({ approval: { permissionTarget } }: { approval: MessageApproval }) {
+  if (!permissionTarget) return null;
+  const href = `/evil-settings/apps?${new URLSearchParams(permissionTarget)}`;
+  return (
+    <p className="approval-reason">
+      <a
+        href={href}
+        onClick={(event) => {
+          if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+            return;
+          event.preventDefault();
+          navigate(href);
+        }}
+      >
+        Manage permissions for this action
+      </a>
+    </p>
+  );
+}
 
 function ApprovalReason({
   approval: { reason, trustCheck: check },
@@ -256,6 +277,7 @@ export function ApprovalChoiceCard({
           {children}
         </div>
         <ApprovalReason approval={approval} />
+        {state === 'pending' && !ended && <PermissionLink approval={approval} />}
       </div>
       {state === 'pending' && !ended ? (
         <div className="choice-card-list" role="group" aria-labelledby={`${id}-question`}>
@@ -372,6 +394,7 @@ export function ApprovalCard({ approval, disabled = false, onAnswer, children }:
     >
       {children}
       <ApprovalReason approval={approval} />
+      {state === 'pending' && <PermissionLink approval={approval} />}
       {approval.failure && (
         <p className="action-card-error" role="alert">
           {approval.failure}
