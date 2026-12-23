@@ -16,12 +16,15 @@ jobs:
     if: github.repository == 'mark3labs/evil-nod' && github.ref == 'refs/heads/evil'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      merge_ref: ${{ steps.review.outputs.merge_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Check incoming changes and request review
+        id: review
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -47,8 +50,19 @@ jobs:
             fi
             gh pr create --repo "$GITHUB_REPOSITORY" --base evil --head "$branch" --draft \
               --title "chore(evil): sync upstream ${tip:0:12}" \
-              --body "Review n8n-io/nod@$tip and the sync run at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run affected project checks before merging. Use a merge commit, not squash or rebase."
+              --body "Review n8n-io/nod@$tip and the sync run at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Check the application job before merging. Use a merge commit, not squash or rebase."
           fi
+          number=$(gh pr view "$branch" --repo "$GITHUB_REPOSITORY" --json number --jq .number)
+          echo "merge_ref=refs/pull/$number/merge" >> "$GITHUB_OUTPUT"
           git merge-tree --write-tree HEAD "$tip"
           git diff --check HEAD..."$tip"
           echo "Merge and whitespace checks passed for $tip." >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    needs: sync
+    if: always() && needs.sync.outputs.merge_ref != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/evil-sync-ci.yml
+    with:
+      merge_ref: ${{ needs.sync.outputs.merge_ref }}

@@ -1,0 +1,35 @@
+name: Evil Nod sync CI
+
+on:
+  pull_request:
+    branches: [evil]
+  workflow_call:
+    inputs:
+      merge_ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    if: inputs.merge_ref != '' || startsWith(github.head_ref, 'sync/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.merge_ref || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/evil/compose.mjs --check
+      - run: pnpm run check
+      - run: pnpm run check:ui
+      - name: Build and run all tests with isolated PostgreSQL and Chromium
+        run: pnpm run test:integration
