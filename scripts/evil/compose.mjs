@@ -6,7 +6,7 @@ const compose = parse(await readFile('deployment/self-host/compose.yaml', 'utf8'
 const { services } = compose;
 for (const name of ['server', 'browser', 'workspace', 'runtime']) {
   delete services[name].build;
-  services[name].image = `ghcr.io/mark3labs/evil-nod-${name}:` + '${NOD_IMAGE_TAG:-latest}';
+  services[name].image = `ghcr.io/mark3labs/evil-nod-${name}:\${NOD_IMAGE_TAG:-latest}`;
 }
 services.runtime.volumes = services.runtime.volumes.filter(
   (mount) => !mount.includes('docker-proxy.mjs'),
