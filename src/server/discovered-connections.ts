@@ -1,3 +1,4 @@
+import { createDiscoveredCatalog } from './evil/discovered-catalog.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { bundledApps, appAccessPath, type BundledApp } from './app-catalog.ts';
 import { appRequestUrl, appRequestHeaders } from './app-requests.ts';
@@ -51,7 +52,7 @@ const proposalSchema = z.object({
   connectionId: z.uuid().optional(),
 });
 type AccessPath = z.infer<typeof appAccessSchema> & { id: string; local?: boolean };
-type AccountRow = {
+export type AccountRow = {
   id: string;
   owner_id: string;
   service: string;
@@ -1611,86 +1612,27 @@ export async function createDiscoveredConnections(
     );
     return { accounts };
   }
-  async function permissionRows(connectionId?: string) {
+  async function connectedRows(connectionId?: string) {
     const { rows } = await pool.query<AccountRow>(
       'SELECT * FROM discovered_connections WHERE owner_id=$1 AND NOT reconnect_required AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at',
       [owner, connectionId ?? null],
     );
     return rows;
   }
-  async function refreshPermissionTools(
-    connectionId: string,
-    expected: string,
-    signal: AbortSignal,
-  ) {
-    const [row] = await permissionRows(connectionId);
-    if (!row || JSON.stringify([row.account_id, row.paths]) !== expected)
-      throw error('This connected account changed.', 409);
-    let failure: unknown;
-    for (const path of row.paths) {
-      if (path.kind !== 'mcp') continue;
-      signal.throwIfAborted();
-      try {
-        const key = catalogKey(row, path);
-        const pending = catalog(row, path, signal, 'refresh');
-        const entry = catalogs.get(key);
-        const { tools } = await pending;
-        signal.throwIfAborted();
-        if (!entry || catalogs.get(key) !== entry) throw error('The tool catalog changed.', 409);
-        const at = entry.at;
-        const saved = await pool.query(
-          `UPDATE discovered_connections SET permission_tools=permission_tools || $5::jsonb
-         WHERE owner_id=$1 AND id=$2 AND account_id=$3 AND paths=$4::jsonb AND NOT reconnect_required`,
-          [
-            owner,
-            row.id,
-            row.account_id,
-            JSON.stringify(row.paths),
-            { [path.id]: { binding: key, at, definition: JSON.stringify(tools) } },
-          ],
-        );
-        if (!saved.rowCount)
-          throw Object.assign(error('This connected account changed.', 409), { notRun: true });
-      } catch (cause) {
-        failure ??= cause;
-      }
-    }
-    if (failure) throw failure;
-  }
-  async function permissionAccounts(connectionId?: string, pathId?: string) {
-    const rows = await permissionRows(connectionId);
-    const row = rows[0];
-    if (connectionId && pathId && row) {
-      const path = row.paths.find((item) => item.id === pathId);
-      if (path?.kind === 'mcp') await catalog(row, path, AbortSignal.timeout(15_000));
-    }
-    return rows.map((row) => ({
-      connectionId: row.id,
-      binding: JSON.stringify([row.account_id, row.paths]),
-      label: [row.display_name ?? apps.get(row.service)?.name ?? row.name, row.account_name]
-        .filter(Boolean)
-        .join(' · '),
-      paths: row.paths.map((path) => {
-        const key = catalogKey(row, path);
-        const cached = catalogs.get(key);
-        const saved = row.permission_tools[path.id];
-        if (
-          !connectionId &&
-          !cached?.current &&
-          saved?.binding === key &&
-          saved.at <= Date.now() &&
-          Date.now() - saved.at < catalogMs
-        )
-          return { path, tools: JSON.parse(saved.definition) as DiscoveredTool[] };
-        const tools =
-          cached && Date.now() - cached.at < catalogMs ? cached.current?.tools : undefined;
-        return { path, tools: tools ?? [] };
-      }),
-    }));
-  }
+  const { permissionAccounts, refreshPermissionTools } = createDiscoveredCatalog({
+    pool,
+    owner,
+    catalogMs,
+    catalogKey,
+    catalog,
+    error,
+    rows: connectedRows,
+    name: (service) => apps.get(service)?.name,
+    cached: (key) => catalogs.get(key),
+  });
 
   async function servers(): Promise<ConnectedMcpServer[]> {
-    const rows = await permissionRows();
+    const rows = await connectedRows();
     const loaded = await Promise.all(
       rows.flatMap((row) =>
         row.paths.flatMap((path) =>

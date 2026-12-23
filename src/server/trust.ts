@@ -1,4 +1,10 @@
-import { createGrantReviews, grantContext, grantInstructions } from './evil/grant-review.ts';
+import {
+  createGrantReviews,
+  grantContext,
+  permissionGrant,
+  grantReviewInstructions,
+  allowedPolicy,
+} from './evil/grant-review.ts';
 import type { AppPermission } from './evil/review.ts';
 import { logFailure } from './failure-log.ts';
 import type { Pool } from 'pg';
@@ -229,10 +235,7 @@ export function createTrust(options: {
         replacementNeedsApproval = true;
       }
     }
-    const grant =
-      permission?.policy === 'auto' && permission.known && !change && !action.startsWith('NOD_')
-        ? `Evil Settings: allow this specific connected tool on this account without asking, subject to all explicit owner restrictions and conditions. This does not authorize unrelated operations or override requests to ask first.`
-        : undefined;
+    const grant = permissionGrant(permission, action, !!change);
     if (grant) words.userRules = [words.userRules, grant].filter(Boolean).join('\n');
     const rules = words.userRules;
     const encodedArgs = JSON.stringify(args);
@@ -328,15 +331,8 @@ export function createTrust(options: {
     const infer = async (classify = false) => {
       signal?.throwIfAborted();
       const schema = trustResponseSchema(sources);
-      if (classify) {
-        schema.required = [...(schema.required as string[]), 'unrestrictedGrant'];
-        schema.properties = {
-          ...(schema.properties as object),
-          unrestrictedGrant: { type: 'boolean', description: grantInstructions },
-        };
-      }
       return review(
-        classify ? `${instructions}\n${grantInstructions}` : instructions,
+        classify ? grantReviewInstructions(instructions, schema) : instructions,
         input,
         signal,
         undefined,
@@ -425,24 +421,8 @@ export function createTrust(options: {
         readSourceCache.set(readSourceKey, basis);
       }
       await withTurnLock(turn.turnId, async (client) => {
-        if (permission) {
-          const authority = {
-            read: 'read',
-            message: 'owner message',
-            rule: 'owner rule',
-            standing: 'standing instruction',
-            schedule: 'schedule instruction',
-            scheduleApproval: 'schedule approval',
-            approved: 'confirmation',
-          }[basis.kind];
-          const scope = permission.source === 'account' ? 'app' : permission.source;
-          await permission.record(
-            client,
-            local
-              ? `Allowed locally: ${scope} grant`
-              : `Allowed by review: ${authority}${grant ? ` (with ${scope} grant)` : ''}`,
-          );
-        }
+        if (permission)
+          await permission.record(client, allowedPolicy(permission, basis, local, grant));
         if (basis.kind !== 'read')
           await client.query(
             'UPDATE turns SET outside_action_at=COALESCE(outside_action_at,now()) WHERE id=$1 AND owner_id=$2',

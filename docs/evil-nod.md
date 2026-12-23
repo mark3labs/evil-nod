@@ -56,7 +56,11 @@ Run `pnpm evil:patch provider-timeout` from the fork. This fetches upstream and 
 
 Keep fork-only implementations in separate files within the existing architectural layer. Prefer existing extension points and keep edits to upstream files small. Preserve upstream safety rules and avoid unrelated formatting. Identify general fixes and commit them separately. During a sync, review both sides of conflicts rather than discarding upstream changes.
 
-The maintenance tooling touches two upstream files: `package.json` exposes the commands and `AGENTS.md` points here. Update this inventory when adding integration points.
+The maintenance tooling uses `package.json` for commands. `AGENTS.md` directs agents to the [fork skill](../.agents/skills/evil-nod/SKILL.md) at session start. Keep this inventory of upstream integration points current:
+
+- **Settings and navigation:** `src/server/access.ts`, `src/web/app.tsx` and `src/web/components/bots.tsx` expose Evil Settings.
+- **App permissions:** `src/server/integrations.ts` and `src/server/discovered-connections.ts` supply tool definitions and account bindings. `src/server/composition.ts` wires policy into execution. `src/server/trust.ts` and `src/server/approvals.ts` enforce decisions and confirmation checks.
+- **Approval links:** `src/server/app.ts`, `src/shared/contracts.ts` and `src/web/components/action-card.tsx` carry the permission target from a pending approval to Evil Settings.
 
 ## GitHub automation
 

@@ -1,4 +1,4 @@
-import { createPermissionStore, permissionScope } from './evil/permissions.ts';
+import { actionDetails, createApprovalPolicy } from './evil/approval-policy.ts';
 import { randomUUID } from 'node:crypto';
 import { toUSVString } from 'node:util';
 import type { PoolClient } from 'pg';
@@ -33,15 +33,6 @@ import {
   type InstructionChange,
   type OwnerInstructions,
 } from './owner-instructions.ts';
-
-function actionDetails(details: Record<string, unknown>, formatting = false) {
-  const copy = { ...details };
-  delete copy.permissionScope;
-  delete copy.permissionTarget;
-  delete copy.permissionRevision;
-  if (formatting) delete copy.permissionAccount;
-  return copy;
-}
 
 export interface ApprovalExecutionContext {
   threadId: string;
@@ -382,6 +373,7 @@ export async function createApprovals(
     signal?: AbortSignal,
   ) => Promise<'new' | 'same' | 'uncertain'>,
 ) {
+  const { recordConfirmation, validatePermission } = createApprovalPolicy(pool, ownerId);
   const failureReason = (error: unknown) =>
     Array.from(
       toUSVString(
@@ -974,17 +966,6 @@ export async function createApprovals(
     }
   }
 
-  async function recordConfirmation(
-    client: PoolClient,
-    details: Record<string, unknown> | null,
-    policy: string,
-  ) {
-    if (!details?.permissionScope) return;
-    const scope = permissionScope.safeParse(details.permissionScope);
-    if (scope.success)
-      await createPermissionStore(pool, ownerId).record(client, { ...scope.data, policy });
-  }
-
   async function acceptChat(
     client: PoolClient,
     input: ChatConfirmationInput,
@@ -1087,11 +1068,7 @@ export async function createApprovals(
       ).rows[0];
       if (!selected) return undefined;
       const refused = await (async () => {
-        if (selected.details && 'permissionRevision' in selected.details)
-          await createPermissionStore(pool, ownerId).validate(
-            client,
-            selected.details.permissionRevision,
-          );
+        await validatePermission(client, selected.details);
         if (selected.instruction_change)
           await validateInstructionChange(client, ownerId, selected.instruction_change);
         return preflight?.(
