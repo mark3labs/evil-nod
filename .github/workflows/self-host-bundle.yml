@@ -53,11 +53,11 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: blacksmith-16vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - arch: arm64
-            runner: blacksmith-16vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       NOD_IMAGE_TAG: ${{ github.sha }}
     steps:
@@ -77,10 +77,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Check release integrity and refusal paths
         run: node --test --test-name-pattern='server (release|bundle)' desktop/test/runtime-assets.test.mjs
-      - name: Set up the Docker layer cache
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d
-        with:
-          cache-key: n8n-io/nod/self-host-${{ matrix.arch }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Exercise a checkout with private file permissions
         run: chmod 600 package.json
       - name: Build the server image
@@ -122,8 +120,8 @@ jobs:
   release:
     name: Prepare private server release
     needs: bundle
-    if: github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref == 'refs/heads/main' && github.event.repository.private
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    if: github.repository == 'n8n-io/nod' && github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release
     permissions:

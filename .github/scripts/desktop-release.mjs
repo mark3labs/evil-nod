@@ -318,11 +318,8 @@ async function plan() {
         ...result,
         arch: target,
         platform: `darwin-${target}`,
-        linux_runner:
-          target === 'arm64'
-            ? 'blacksmith-16vcpu-ubuntu-2404-arm'
-            : 'blacksmith-16vcpu-ubuntu-2404',
-        mac_runner: 'blacksmith-12vcpu-macos-15',
+        linux_runner: target === 'arm64' ? 'ubuntu-24.04-arm' : 'ubuntu-24.04',
+        mac_runner: target === 'arm64' ? 'macos-15' : 'macos-15-intel',
         node_arch: target,
         docker_arch: target === 'arm64' ? 'arm64' : 'amd64',
       });

@@ -19,7 +19,7 @@ jobs:
   notes:
     name: Delete Git notes
     needs: checks
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && github.repository == 'n8n-io/nod' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -37,8 +37,8 @@ jobs:
 
   checks:
     name: Checks, tests and build
-    runs-on: blacksmith-16vcpu-ubuntu-2404
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     outputs:
       types: ${{ steps.scope.outputs.types }}
       build: ${{ steps.scope.outputs.build }}
@@ -208,7 +208,7 @@ jobs:
           gh release download v1.7.12 --repo rhysd/actionlint --pattern actionlint_1.7.12_linux_amd64.tar.gz --output "$RUNNER_TEMP/actionlint.tar.gz"
           printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' "$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check --status
           tar --extract --gzip --file "$RUNNER_TEMP/actionlint.tar.gz" --directory "$RUNNER_TEMP/actionlint" actionlint
-          "$RUNNER_TEMP/actionlint/actionlint" -shellcheck= -pyflakes= -ignore 'label "blacksmith-.*" is unknown' -ignore 'unexpected key "queue" for "concurrency" section'
+          "$RUNNER_TEMP/actionlint/actionlint" -shellcheck= -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section'
       - name: Save test file times
         if: always() && steps.scope.outputs.integration == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -234,8 +234,8 @@ jobs:
     name: Container and self-host checks
     needs: checks
     if: needs.checks.outputs.images == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -243,10 +243,8 @@ jobs:
           persist-credentials: false
       - name: Install tooling and dependencies
         uses: ./.github/actions/setup-node
-      - name: Set up the Docker layer cache
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d
-        with:
-          cache-key: n8n-io/nod/ci
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Build the browser, workspace and server images
         run: |
           docker buildx build --load --platform linux/amd64 --file Dockerfile.browser --tag nod-ci-browser .
@@ -481,7 +479,7 @@ jobs:
 
   secrets:
     name: Secret scanning
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out complete history

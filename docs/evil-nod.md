@@ -66,6 +66,8 @@ With Actions enabled and permission to create pull requests, **Evil Nod upstream
 
 Check the linked Actions run for merge conflicts and whitespace errors. The write-enabled job only inspects Git objects. It calls **Evil Nod sync CI** directly because automation-created PRs may not trigger normal PR workflows. A separate read-only runner checks out the PR merge result, checks Compose drift, formatting, app contracts, types, lint and UI, then builds and runs the full application test suite with disposable PostgreSQL and Chromium. Manual `sync/*` PRs into `evil` run the same checks. Verify that the tested merge still matches the current PR before merging. If GitHub refuses to create the branch, use the local sync procedure instead. Resolve conflicts on a local sync branch, not by changing the upstream mirror. Use **Create a merge commit** so Git retains the upstream history.
 
+Use standard GitHub-hosted runners and Docker Buildx on `evil`. Both `pnpm evil:check` and sync CI flag Blacksmith references in workflows, composite actions and CI scripts. Run `node scripts/evil/fork.mjs runners` to check just those files. Inherited desktop releases, self-host draft publishing, Git notes cleanup and Cloudflare deployment are restricted to the upstream repository in these workflows. The pristine `main` mirror still runs upstream workflow definitions on pushes. Manual evals require separate model credentials and can incur charges.
+
 The fork removes the schedules from `ci.yml`, `evals.yml`, `security.yml` and `self-host-bundle.yml` on `evil`. Review those files during sync to avoid enabling upstream jobs unintentionally.
 
 ## Run with Docker Compose
