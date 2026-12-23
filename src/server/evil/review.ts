@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import type { TurnRef } from '../thread.ts';
 import type { turnOrigin } from '../approvals.ts';
 import type { createPermissionCatalog } from './catalog.ts';
 import { createPermissionStore, resolvePermission } from './permissions.ts';
@@ -13,6 +14,7 @@ export async function permissionReview(
   origin: Origin | undefined,
   action: string,
   prepared: Record<string, unknown>,
+  turn: TurnRef,
   details?: unknown,
 ) {
   if (!origin || !['user', 'event', 'schedule', 'task'].includes(origin.source)) return;
@@ -26,7 +28,7 @@ export async function permissionReview(
           : 'conversation';
   const store = createPermissionStore(pool, ownerId);
   const { revision, settings } = await store.read();
-  const target = await catalog.identify(action, prepared, details);
+  const target = await catalog.identify(action, prepared, details, turn);
   const fallback =
     !target && typeof prepared.connectionId === 'string'
       ? await catalog.unlisted(prepared.connectionId, action)
@@ -58,7 +60,7 @@ export async function permissionReview(
     async validate(client: PoolClient) {
       await store.validate(client, revision);
       if (target && policy === 'auto') {
-        const current = await catalog.identify(action, prepared, details);
+        const current = await catalog.identify(action, prepared, details, false);
         if (current?.account !== account || current.tool !== tool)
           throw Object.assign(new Error('The connected tool changed before execution.'), {
             notRun: true,

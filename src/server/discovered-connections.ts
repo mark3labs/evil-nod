@@ -1267,21 +1267,7 @@ export async function createDiscoveredConnections(
         });
       signal?.throwIfAborted();
       const redacted = tools.map((tool) => redact(tool, token) as DiscoveredTool);
-      if (mode === 'refresh') {
-        const saved = await pool.query(
-          `UPDATE discovered_connections SET permission_tools=permission_tools || $5::jsonb
-         WHERE owner_id=$1 AND id=$2 AND account_id=$3 AND paths=$4::jsonb AND NOT reconnect_required`,
-          [
-            owner,
-            row.id,
-            row.account_id,
-            JSON.stringify(row.paths),
-            { [path.id]: { binding: key, at, definition: JSON.stringify(redacted) } },
-          ],
-        );
-        if (!saved.rowCount)
-          throw Object.assign(error('This connected account changed.', 409), { notRun: true });
-      } else await assertBinding(row);
+      await assertBinding(row);
       signal?.throwIfAborted();
       return {
         tools: redacted,
@@ -1644,9 +1630,30 @@ export async function createDiscoveredConnections(
     for (const path of row.paths) {
       if (path.kind !== 'mcp') continue;
       signal.throwIfAborted();
-      await catalog(row, path, signal, 'refresh').catch((error) => {
-        failure ??= error;
-      });
+      try {
+        const key = catalogKey(row, path);
+        const pending = catalog(row, path, signal, 'refresh');
+        const entry = catalogs.get(key);
+        const { tools } = await pending;
+        signal.throwIfAborted();
+        if (!entry || catalogs.get(key) !== entry) throw error('The tool catalog changed.', 409);
+        const at = entry.at;
+        const saved = await pool.query(
+          `UPDATE discovered_connections SET permission_tools=permission_tools || $5::jsonb
+         WHERE owner_id=$1 AND id=$2 AND account_id=$3 AND paths=$4::jsonb AND NOT reconnect_required`,
+          [
+            owner,
+            row.id,
+            row.account_id,
+            JSON.stringify(row.paths),
+            { [path.id]: { binding: key, at, definition: JSON.stringify(tools) } },
+          ],
+        );
+        if (!saved.rowCount)
+          throw Object.assign(error('This connected account changed.', 409), { notRun: true });
+      } catch (cause) {
+        failure ??= cause;
+      }
     }
     if (failure) throw failure;
   }

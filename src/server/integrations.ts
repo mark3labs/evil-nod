@@ -1666,22 +1666,19 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     replace = false,
     turn?: TurnRef,
     signal?: AbortSignal,
-    verifyOnly = false,
   ) {
     const binding = permissionBinding(row);
     if (!binding) return;
     if (!tools || typeof tools !== 'object' || Array.isArray(tools))
       throw new IntegrationError('Invalid app tool catalog.', 502);
     const cachedAt = Date.now();
-    const save = async (client?: PoolClient) => {
-      const current = !client
-        ? row
-        : (
-            await client.query<ConnectionRow>(
-              'SELECT * FROM app_connections WHERE owner_id=$1 AND id=$2 FOR UPDATE',
-              [configuredOwner, row.id],
-            )
-          ).rows[0];
+    const save = async (client: PoolClient) => {
+      const current = (
+        await client.query<ConnectionRow>(
+          'SELECT * FROM app_connections WHERE owner_id=$1 AND id=$2 FOR UPDATE',
+          [configuredOwner, row.id],
+        )
+      ).rows[0];
       if (!current || current.slug !== row.slug || permissionBinding(current) !== binding)
         throw new IntegrationError('This connected account changed.', 409);
       const entry = permissionCache(current, services);
@@ -1719,36 +1716,32 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
         tools: [...entry.tools.values()].slice(-maxCachedSchemas),
       };
       signal?.throwIfAborted();
-      if (client)
-        await client.query(
-          'UPDATE app_connections SET permission_tools=$3 WHERE owner_id=$1 AND id=$2',
-          [configuredOwner, row.id, cache],
-        );
+      await client.query(
+        'UPDATE app_connections SET permission_tools=$3 WHERE owner_id=$1 AND id=$2',
+        [configuredOwner, row.id, cache],
+      );
       return cache;
     };
     const lock = turn ? (await import('./thread.ts')).withTurnLock : undefined;
-    row.permission_tools = verifyOnly
-      ? await save()
-      : await transaction(
-          (client) => (turn && lock ? lock(turn.turnId, save, client) : save(client)),
-          pool,
-          signal,
-        );
+    row.permission_tools = await transaction(
+      (client) => (turn && lock ? lock(turn.turnId, save, client) : save(client)),
+      pool,
+      signal,
+    );
   }
   async function loadPermissionTools(
     row: ConnectionRow,
     services: Set<string>,
     signal: AbortSignal,
     action?: string,
+    turn?: TurnRef,
   ) {
     serviceWait('background');
     const found = await withAccountSession(configuredOwner, [row], signal, (session) =>
       session.search(action ?? row.slug, signal, 40),
     );
     signal.throwIfAborted();
-    if (action && (await binding(row.id)) !== managedBinding(row))
-      throw new IntegrationError('This connected account changed.', 409);
-    await rememberPermissionTools(row, services, found.tools, !action, undefined, signal, !!action);
+    await rememberPermissionTools(row, services, found.tools, !action, turn, signal);
   }
   async function refreshPermissionTools(
     account: Awaited<ReturnType<typeof permissionAccounts>>[number],
@@ -1768,7 +1761,12 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       throw new IntegrationError('This connected account changed.', 409);
     await loadPermissionTools(row, knownServices(rows), signal);
   }
-  async function permissionAccounts(connectionId?: string, action?: string, pathId?: string) {
+  async function permissionAccounts(
+    connectionId?: string,
+    action?: string,
+    pathId?: string,
+    turn?: TurnRef | false,
+  ) {
     const rows = await connectionRows(configuredOwner);
     const services = knownServices(rows);
     function fresh(tool: { fingerprint: string | null; cachedAt: number }) {
@@ -1778,12 +1776,13 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     if (connectionId && action) {
       const row = rows.find((row) => row.id === connectionId && permissionBinding(row));
       const known = row && permissionCache(row, services).tools.get(action);
-      if (row && known && !fresh(known)) {
+      if (row && known && !fresh(known) && turn !== false) {
         await loadPermissionTools(
           row,
           services,
           AbortSignal.any([stop.signal, AbortSignal.timeout(15_000)]),
           action,
+          turn,
         );
         const updated = permissionCache(row, services).tools.get(action);
         if (!updated || !fresh(updated))

@@ -3423,6 +3423,7 @@ async function initializeApplication(
               origin,
               action,
               prepared,
+              turn,
               connectedDetails,
             );
         const verdict = await trust.check(

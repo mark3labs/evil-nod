@@ -5,6 +5,7 @@ import { serviceFailureReason } from '../analytics-connections.ts';
 import { abortable } from '../abortable.ts';
 import { appRequestUrl } from '../app-requests.ts';
 import type { createIntegrations } from '../integrations.ts';
+import type { TurnRef } from '../thread.ts';
 import { permissionTarget } from './permissions.ts';
 
 type Integrations = Awaited<ReturnType<typeof createIntegrations>>;
@@ -199,13 +200,19 @@ export function createPermissionCatalog(integrations: Integrations) {
       refreshing = { selected, result };
       return result;
     },
-    async identify(action: string, prepared: Record<string, unknown>, details?: unknown) {
+    async identify(
+      action: string,
+      prepared: Record<string, unknown>,
+      details?: unknown,
+      turn?: TurnRef | false,
+    ) {
       const { connectionId } = prepared;
       if (!z.uuid().safeParse(connectionId).success || typeof connectionId !== 'string') return;
       const accounts = await integrations.permissionAccounts(
         connectionId,
         action,
         typeof prepared.pathId === 'string' ? prepared.pathId : undefined,
+        turn,
       );
       const [entry] = accounts;
       if (accounts.length !== 1 || !entry || entry.connectionId !== connectionId) return;

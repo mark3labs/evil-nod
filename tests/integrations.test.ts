@@ -5695,8 +5695,13 @@ async function appsFixture(
     sessions,
     wakes,
     settles: () => settles,
-    restartService: (ownerId = options.ownerId) =>
-      createIntegrations(pool, { ...options, ownerId }),
+    restartService: async (ownerId = options.ownerId) => {
+      const instance = Fastify();
+      const service = await createIntegrations(pool, { ...options, ownerId });
+      service.registerRoutes(instance);
+      t.after(() => instance.close());
+      return service;
+    },
     callbacks,
     restart,
   };
@@ -5777,6 +5782,7 @@ test(
     await assert.rejects(expired.identify(action, { connectionId }), { statusCode: 409 });
     full = true;
     assert.deepEqual(await expired.identify(action, { connectionId }), original);
+    assert.equal((await expired.list())[0].tools[0].tool, original.tool);
     assert.deepEqual(queries, ['fetch', action, action]);
     await f.pool.query(
       'UPDATE app_connections SET watch_revision=watch_revision+1 WHERE owner_id=$1 AND id=$2',
