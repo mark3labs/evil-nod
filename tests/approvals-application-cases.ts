@@ -222,6 +222,7 @@ export const approvalCases = inParts(
     let formTarget = 'https://bank.example.test/transfer/send';
     const sourceRevision = 'v1';
     let sourceReads = 0;
+    const permissionSearches: string[] = [];
     let toolSearch: Record<string, unknown> | undefined;
     const readOnlyActions = new Set<string>();
     const readOnlySeenSchemas: Array<{ action: string; schema: Record<string, unknown> }> = [];
@@ -787,6 +788,7 @@ export const approvalCases = inParts(
             if (unoffered) session.offers = async (action) => action !== unoffered;
             const search = session.search.bind(session);
             session.search = async (...input) => {
+              if (input[2] === 40) permissionSearches.push(input[0]);
               if (appRefusal)
                 throw Object.assign(
                   new Error(
@@ -4611,6 +4613,26 @@ export const approvalCases = inParts(
             assert.doesNotMatch(
               JSON.stringify(history),
               /permission@example|Private synthetic|Synthetic provider outage/,
+            );
+            permissionSearches.length = 0;
+            assert.equal((await request('POST', refresh, {})).statusCode, 400);
+            assert.equal(
+              (await request('POST', refresh, { account: '0'.repeat(64) })).statusCode,
+              409,
+            );
+            assert.deepEqual(permissionSearches, []);
+            appRefusal = { status: 503 };
+            const retry = await request('POST', refresh, { account: account.account });
+            appRefusal = undefined;
+            assert.equal(retry.statusCode, 200, retry.body);
+            assert.deepEqual(permissionSearches, ['gmail']);
+            const result = retry.json();
+            assert.equal(result.errors.length, 1);
+            assert.ok(result.errors[0].includes(account.label));
+            assert.match(result.errors[0], /HTTP 503/);
+            assert.ok(
+              result.catalog.find((a: { account: string }) => a.account === account.account).tools
+                .length,
             );
             const refreshed = await request('POST', refresh);
             assert.equal(refreshed.statusCode, 200, refreshed.body);

@@ -19,7 +19,9 @@ For repeated calls to the same auto-approved tool in a conversation or user-star
 
 The local decision still requires the same account, tool definition, permission revision and owner context. Limits, ambiguous answers, additional written rules, scheduled and background work, and specialized decision models keep per-action review. **History** distinguishes **Allowed locally** from **Allowed by review**. A local decision is not a read classification or permission to retry.
 
-Select **Refresh tools** to request current tool lists from connected services. This contacts providers but does not run an app action or change permissions. Check the counts under each account before saving. If a service cannot list its tools, check the error and refresh again. An account with no listed tools cannot receive a new automatic grant.
+Select **Refresh all tools** to request current tool lists from connected services. This contacts providers but does not run an app action or change permissions. Check the counts under each account before saving. If a service times out, the error names the account. You can refresh just that account under **Apps**. Other accounts keep their results. **Auto-approve** is disabled for accounts with no listed tools.
+
+Restarting Nod keeps recent tool definitions without extending their expiry. Managed app definitions expire after 15 minutes and MCP definitions after 10 minutes. Refresh the account if its list has expired. A changed tool definition does not inherit the old grant.
 
 If you already selected Auto-approve but the count is zero, refresh the list and choose **Include all current tools** on the account. This includes unassigned tools across the whole account, even those hidden by search. It preserves explicit overrides, including Deny. Review the changes, then confirm. Refreshing alone never extends an existing grant.
 

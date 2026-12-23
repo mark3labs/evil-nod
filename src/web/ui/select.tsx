@@ -10,6 +10,7 @@ const popoverCollisionAvoidance = { fallbackAxisSide: 'none' } as const;
 export interface SelectOption<Value extends string = string> {
   value: Value;
   label: string;
+  disabled?: boolean;
 }
 
 export default function Select<Value extends string>({
@@ -75,6 +76,7 @@ export default function Select<Value extends string>({
               <SelectPrimitive.Item
                 key={option.value}
                 value={option.value}
+                disabled={option.disabled}
                 className="menu-item action-menu-item select-option"
               >
                 <SelectPrimitive.ItemText className="select-option-label">

@@ -34,6 +34,7 @@ import { afterRollback, transaction } from './transaction.ts';
 import type { WorkAdmission } from './work-admission.ts';
 import type { SiteIcon } from '../ports/link-preview.ts';
 import type { TurnRef } from './thread.ts';
+import { permissionTarget } from './evil/permissions.ts';
 import { noMailCheck, privateEmailResult, type MailCheck } from './integration-result.ts';
 import type { ObservationQuery } from '../ports/proactivity.ts';
 import { withoutSecretKeys } from './redaction.ts';
@@ -101,6 +102,7 @@ const serviceSchema = z.object({
     .optional(),
 });
 type ConnectionRow = {
+  permission_tools: unknown;
   id: string;
   owner_id: string;
   slug: Slug;
@@ -280,6 +282,7 @@ export async function initializeIntegrationSchema(pool: Pool) {
       ADD COLUMN IF NOT EXISTS inbox_checked_at timestamptz, ADD COLUMN IF NOT EXISTS inbox_failed boolean NOT NULL DEFAULT false,
       ADD COLUMN IF NOT EXISTS inbox_reconnect_required boolean NOT NULL DEFAULT false,
       ADD COLUMN IF NOT EXISTS writing_style_pending jsonb,
+      ADD COLUMN IF NOT EXISTS permission_tools jsonb,
       ADD COLUMN IF NOT EXISTS activity_token text,
       ADD COLUMN IF NOT EXISTS activity_failed boolean NOT NULL DEFAULT false,
       ADD COLUMN IF NOT EXISTS activity_poll_at timestamptz,
@@ -1617,121 +1620,172 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     }
     return entry.schema;
   }
-  const permissionSchemas = new Map<
-    string,
-    {
-      binding: string;
-      tools: Map<string, { schema: Record<string, unknown>; cachedAt: number }>;
-      known: Set<string>;
-    }
-  >();
   function permissionBinding(row: ConnectionRow) {
     if (!directApps.has(row.slug) && row.slug !== retiredNotionMcp) return managedBinding(row);
   }
-  function rememberPermissionTools(
+  const storedPermissionTools = z.object({
+    scope: z.string(),
+    tools: z
+      .array(
+        z.object({
+          action: z
+            .string()
+            .max(200)
+            .regex(/^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/),
+          fingerprint: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .nullable(),
+          cachedAt: z.number().int().nonnegative(),
+        }),
+      )
+      .max(maxCachedSchemas),
+  });
+  function permissionCache(row: ConnectionRow, services: Set<string>) {
+    const scope = createHash('sha256')
+      .update(JSON.stringify([configuredOwner, row.id, row.slug, permissionBinding(row)]))
+      .digest('hex');
+    const stored = storedPermissionTools.safeParse(row.permission_tools);
+    const tools = stored.success && stored.data.scope === scope ? stored.data.tools : [];
+    return {
+      scope,
+      tools: new Map(
+        tools
+          .filter(
+            ({ action }) =>
+              !isLocalFilesAction(action) && matchingService(action, services) === row.slug,
+          )
+          .map((tool) => [tool.action, tool]),
+      ),
+    };
+  }
+  async function rememberPermissionTools(
     row: ConnectionRow,
     services: Set<string>,
     tools: unknown,
     replace = false,
+    turn?: TurnRef,
+    signal?: AbortSignal,
   ) {
     const binding = permissionBinding(row);
     if (!binding) return;
     if (!tools || typeof tools !== 'object' || Array.isArray(tools))
       throw new IntegrationError('Invalid app tool catalog.', 502);
-    let entry = permissionSchemas.get(row.id);
-    if (entry?.binding !== binding) {
-      entry = { binding, tools: new Map(), known: new Set() };
-      permissionSchemas.set(row.id, entry);
-    }
-    if (replace) entry.tools.clear();
-    for (const [action, value] of Object.entries(tools as Record<string, unknown>)) {
-      if (
-        !/^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/.test(action) ||
-        action.length > 200 ||
-        isLocalFilesAction(action) ||
-        matchingService(action, services) !== row.slug
-      )
-        continue;
-      const schema = value as Record<string, unknown>;
-      if (
-        !schema ||
-        !hasFullToolSchema(schema) ||
-        (schema.toolkit !== undefined && schema.toolkit !== row.slug) ||
-        (schema.toolSlug !== undefined && schema.toolSlug !== action)
-      ) {
+    const cachedAt = Date.now();
+    const save = async (client: PoolClient) => {
+      const current = (
+        await client.query<ConnectionRow>(
+          'SELECT * FROM app_connections WHERE owner_id=$1 AND id=$2 FOR UPDATE',
+          [configuredOwner, row.id],
+        )
+      ).rows[0];
+      if (!current || current.slug !== row.slug || permissionBinding(current) !== binding)
+        throw new IntegrationError('This connected account changed.', 409);
+      const entry = permissionCache(current, services);
+      if (replace) for (const tool of entry.tools.values()) tool.fingerprint = null;
+      for (const [action, value] of Object.entries(tools)) {
+        if (
+          !/^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/.test(action) ||
+          action.length > 200 ||
+          isLocalFilesAction(action) ||
+          matchingService(action, services) !== row.slug
+        )
+          continue;
+        const schema = value as Record<string, unknown>;
+        if (
+          !schema ||
+          !hasFullToolSchema(schema) ||
+          (schema.toolkit !== undefined && schema.toolkit !== row.slug) ||
+          (schema.toolSlug !== undefined && schema.toolSlug !== action)
+        ) {
+          const known = entry.tools.get(action);
+          if (known) known.fingerprint = null;
+          continue;
+        }
+        const fingerprint = permissionTarget(
+          row.id,
+          binding,
+          JSON.stringify([action, null]),
+          JSON.stringify(schema),
+        ).tool;
         entry.tools.delete(action);
-        continue;
+        entry.tools.set(action, { action, fingerprint, cachedAt });
       }
-      entry.known.add(action);
-      entry.tools.set(action, { schema, cachedAt: Date.now() });
-      if (entry.tools.size > maxCachedSchemas) entry.tools.delete(entry.tools.keys().next().value!);
-    }
+      const cache = {
+        scope: entry.scope,
+        tools: [...entry.tools.values()].slice(-maxCachedSchemas),
+      };
+      signal?.throwIfAborted();
+      await client.query(
+        'UPDATE app_connections SET permission_tools=$3 WHERE owner_id=$1 AND id=$2',
+        [configuredOwner, row.id, cache],
+      );
+      return cache;
+    };
+    const lock = turn ? (await import('./thread.ts')).withTurnLock : undefined;
+    row.permission_tools = await transaction(
+      (client) => (turn && lock ? lock(turn.turnId, save, client) : save(client)),
+      pool,
+      signal,
+    );
   }
   async function loadPermissionTools(
     row: ConnectionRow,
     services: Set<string>,
     signal: AbortSignal,
     action?: string,
+    turn?: TurnRef,
   ) {
     serviceWait('background');
     const found = await withAccountSession(configuredOwner, [row], signal, (session) =>
       session.search(action ?? row.slug, signal, 40),
     );
     signal.throwIfAborted();
-    if ((await binding(row.id)) !== managedBinding(row))
-      throw new IntegrationError('This connected account changed.', 409);
-    rememberPermissionTools(row, services, found.tools, !action);
+    await rememberPermissionTools(row, services, found.tools, !action, turn, signal);
   }
   async function refreshPermissionTools(
-    failed: (source: 'MCP' | 'Managed app', error: unknown) => void,
+    account: Awaited<ReturnType<typeof permissionAccounts>>[number],
+    deadline: AbortSignal,
   ) {
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45_000)]);
-    const managed = async () => {
-      const rows = await connectionRows(configuredOwner);
-      const services = knownServices(rows);
-      for (const row of rows) {
-        if (!permissionBinding(row)) continue;
-        signal.throwIfAborted();
-        await loadPermissionTools(
-          row,
-          services,
-          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-        ).catch((error) => failed('Managed app', error));
-      }
-    };
-    const mcpFailed = (error: unknown) => failed('MCP', error);
-    await Promise.all([
-      managed().catch((error) => failed('Managed app', error)),
-      options.discovered?.refreshPermissionTools(signal, mcpFailed).catch(mcpFailed),
-    ]);
+    const signal = AbortSignal.any([stop.signal, deadline]);
+    signal.throwIfAborted();
+    if ('paths' in account)
+      return options.discovered?.refreshPermissionTools(
+        account.connectionId,
+        account.binding,
+        signal,
+      );
+    const rows = await connectionRows(configuredOwner);
+    const row = rows.find((item) => item.id === account.connectionId);
+    if (!row || permissionBinding(row) !== account.binding)
+      throw new IntegrationError('This connected account changed.', 409);
+    await loadPermissionTools(row, knownServices(rows), signal);
   }
-  async function permissionAccounts(connectionId?: string, action?: string, pathId?: string) {
+  async function permissionAccounts(
+    connectionId?: string,
+    action?: string,
+    pathId?: string,
+    turn?: TurnRef | false,
+  ) {
     const rows = await connectionRows(configuredOwner);
     const services = knownServices(rows);
-    const now = Date.now();
-    const fresh = (tool?: { cachedAt: number }) => tool && now - tool.cachedAt <= schemaTtlMs;
-    if (!connectionId) {
-      const active = new Set(rows.filter(permissionBinding).map((row) => row.id));
-      for (const id of permissionSchemas.keys()) if (!active.has(id)) permissionSchemas.delete(id);
+    function fresh(tool: { fingerprint: string | null; cachedAt: number }) {
+      const age = Date.now() - tool.cachedAt;
+      return tool.fingerprint && age >= 0 && age < schemaTtlMs;
     }
     if (connectionId && action) {
-      const row = rows.find((row) => row.id === connectionId);
-      const entry = permissionSchemas.get(connectionId);
-      if (
-        row &&
-        entry &&
-        entry.binding === permissionBinding(row) &&
-        entry.known.has(action) &&
-        !fresh(entry.tools.get(action))
-      ) {
+      const row = rows.find((row) => row.id === connectionId && permissionBinding(row));
+      const known = row && permissionCache(row, services).tools.get(action);
+      if (row && known && !fresh(known) && turn !== false) {
         await loadPermissionTools(
           row,
           services,
           AbortSignal.any([stop.signal, AbortSignal.timeout(15_000)]),
           action,
+          turn,
         );
-        const updated = entry.tools.get(action);
-        if (!fresh(updated))
+        const updated = permissionCache(row, services).tools.get(action);
+        if (!updated || !fresh(updated))
           throw new IntegrationError(
             'Cannot verify the connected tool definition. Refresh app permissions.',
             409,
@@ -1741,15 +1795,11 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     const managed = rows.flatMap((row) => {
       const binding = permissionBinding(row);
       if (!binding || (connectionId && row.id !== connectionId)) return [];
-      const entry = permissionSchemas.get(row.id);
-      const tools =
-        entry?.binding === binding
-          ? Array.from(entry.tools).flatMap(([action, tool]) =>
-              fresh(tool) && matchingService(action, services) === row.slug
-                ? [{ action, schema: tool.schema }]
-                : [],
-            )
-          : [];
+      const tools = Array.from(permissionCache(row, services).tools.values()).flatMap((tool) =>
+        tool.fingerprint && fresh(tool)
+          ? [{ action: tool.action, fingerprint: tool.fingerprint }]
+          : [],
+      );
       return [
         {
           connectionId: row.id,
@@ -2052,7 +2102,8 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
               rememberSchema(action, schema as Record<string, unknown>);
             else advertisedSchemas.delete(action);
           }
-          for (const row of targetRows) rememberPermissionTools(row, services, found.tools);
+          for (const row of targetRows)
+            await rememberPermissionTools(row, services, found.tools, false, turn, signal);
           const filteredTools = Object.fromEntries(
             Object.entries(found.tools as Record<string, unknown>).filter(([action]) => {
               const slug = matchingService(action, services);

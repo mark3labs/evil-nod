@@ -28,6 +28,14 @@ const policies = (['standard', 'ask', 'deny', 'auto'] as const).map((value) => (
 }));
 const overrides = [{ value: 'inherit' as const, label: labels.inherit }, ...policies];
 
+function policyOptions<T extends Override>(options: { value: T; label: string }[], total: number) {
+  return total
+    ? options
+    : options.map((option) => ({ ...option, disabled: option.value === 'auto' }));
+}
+
+const noTools = 'No tools listed. Refresh tools before selecting Auto-approve.';
+
 type Editor = {
   settings: PermissionSettings;
   edit: (update: (draft: PermissionSettings) => void) => void;
@@ -44,11 +52,7 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
         >
           <Select
             aria-label="Global policy"
-            options={
-              total || settings.policy === 'auto'
-                ? policies
-                : policies.filter((p) => p.value !== 'auto')
-            }
+            options={policyOptions(policies, total)}
             value={settings.policy}
             onValueChange={(value) =>
               edit((draft) => {
@@ -59,7 +63,7 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
         </SettingRow>
         <SettingRow
           label={`${total} ${total === 1 ? 'tool' : 'tools'} across ${catalog.length} ${catalog.length === 1 ? 'account' : 'accounts'}`}
-          description={total ? summary : 'Refresh tools before enabling auto-approval.'}
+          description={total ? summary : noTools}
         >
           <Button size="sm" variant="secondary" onClick={() => navigate('/evil-settings/apps')}>
             Manage apps
@@ -107,7 +111,14 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener('popstate', listener);
 }
 
-export function Apps(props: Editor & { catalog: Account[] }) {
+type AppsProps = Editor & {
+  catalog: Account[];
+  refresh: (target: Account) => void;
+  refreshing: boolean | string;
+  disabled: boolean;
+};
+
+export function Apps(props: AppsProps) {
   const search = useSyncExternalStore(subscribe, () => location.search);
   return <Accounts key={search} {...props} target={new URLSearchParams(search)} />;
 }
@@ -117,7 +128,10 @@ function Accounts({
   settings,
   edit,
   target,
-}: Editor & { catalog: Account[]; target: URLSearchParams }) {
+  refresh,
+  refreshing,
+  disabled,
+}: AppsProps & { target: URLSearchParams }) {
   const [query, setQuery] = useState('');
   const account = target.get('account'),
     tool = target.get('tool');
@@ -180,11 +194,20 @@ function Accounts({
         return (
           <section className="account-region" key={id}>
             <h3 className="evil-account-label">{label}</h3>
-            <p className="field-hint" role="status">
-              {total
-                ? `${total} ${total === 1 ? 'tool' : 'tools'} · ${summary}`
-                : 'No tools listed. Refresh tools to check this account before granting automatic access.'}
-            </p>
+            <div className="evil-refresh">
+              <span role="status">
+                {total ? `${total} ${total === 1 ? 'tool' : 'tools'} · ${summary}` : noTools}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={`Refresh tools for ${label}`}
+                disabled={disabled}
+                onClick={() => refresh(item)}
+              >
+                {refreshing === id ? 'Refreshing…' : 'Refresh tools'}
+              </Button>
+            </div>
             <SettingRow
               label="Account policy"
               description={
@@ -195,11 +218,7 @@ function Accounts({
             >
               <Select
                 aria-label={`${label} account policy`}
-                options={
-                  total || entry?.policy === 'auto'
-                    ? overrides
-                    : overrides.filter((o) => o.value !== 'auto')
-                }
+                options={policyOptions(overrides, total)}
                 value={entry?.policy ?? 'inherit'}
                 onValueChange={(value) => update(id, value)}
               />

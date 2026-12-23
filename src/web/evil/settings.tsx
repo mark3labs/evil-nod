@@ -17,7 +17,7 @@ import './permissions.css';
 import { RefreshCw } from '../ui/icons';
 import { EvilIcon } from './icon';
 import { Apps, Defaults, History } from './panels';
-import { changes, coverage, type Permissions, type Snapshot } from './permissions';
+import { changes, coverage, type Account, type Permissions, type Snapshot } from './permissions';
 import { evilSection, sections } from './routes';
 import '../components/account-settings.css';
 import '../components/account-region.css';
@@ -80,7 +80,7 @@ export default function EvilSettings({
   const [review, setReview] = useState(false);
   const [exit, setExit] = useState<() => void>();
   const [reload, setReload] = useState(0);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState<boolean | string>(false);
   const [status, setStatus] = useState('');
   const [refreshError, setRefreshError] = useState('');
   const needed = section !== 'General';
@@ -103,16 +103,21 @@ export default function EvilSettings({
     return () => controller.abort();
   }, [needed, data, reload]);
   const settings = draft ?? data?.settings;
-  async function refresh() {
+  async function refresh(target?: Account) {
     if (refreshing || saving || !data) return;
-    setRefreshing(true);
+    setRefreshing(target?.account ?? true);
     setStatus('');
     setRefreshError('');
     try {
       const history = section === 'History';
       const next = await api<Permissions>(
         history ? endpoint : `${endpoint}/refresh`,
-        history ? {} : { method: 'POST' },
+        history
+          ? {}
+          : {
+              method: 'POST',
+              body: target ? JSON.stringify({ account: target.account }) : undefined,
+            },
       );
       if (next.revision !== data.revision && dirty) {
         setStale(true);
@@ -121,11 +126,13 @@ export default function EvilSettings({
       }
       if (!dirty) setDraft(undefined);
       setData(next);
-      const count = next.catalog.reduce((n, item) => n + item.tools.length, 0);
+      const count = target
+        ? (next.catalog.find((item) => item.account === target.account)?.tools.length ?? 0)
+        : next.catalog.reduce((n, item) => n + item.tools.length, 0);
       setStatus(
         history
           ? 'History updated.'
-          : `Found ${count} ${count === 1 ? 'tool' : 'tools'}. No permissions changed.`,
+          : `${target ? target.label + ': ' : ''}Found ${count} ${count === 1 ? 'tool' : 'tools'}. No permissions changed.`,
       );
     } catch (reason) {
       setRefreshError(`Refresh failed${failure(reason)}`);
@@ -231,7 +238,7 @@ export default function EvilSettings({
                 </h2>
                 {data && settings && needed && !stale && (
                   <>
-                    <div className="evil-refresh" aria-busy={refreshing}>
+                    <div className="evil-refresh" aria-busy={!!refreshing}>
                       <span role="status">
                         {status ||
                           (section === 'History'
@@ -241,15 +248,15 @@ export default function EvilSettings({
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={saving || refreshing}
+                        disabled={saving || !!refreshing}
                         onClick={() => void refresh()}
                       >
                         <RefreshCw size={14} aria-hidden="true" />
-                        {refreshing
+                        {refreshing === true
                           ? 'Refreshing…'
                           : section === 'History'
                             ? 'Refresh history'
-                            : 'Refresh tools'}
+                            : 'Refresh all tools'}
                       </Button>
                     </div>
                     {refreshError && (
@@ -274,7 +281,14 @@ export default function EvilSettings({
                 ) : section === 'Permissions' ? (
                   <Defaults catalog={data.catalog} settings={settings} edit={edit} />
                 ) : section === 'Apps' ? (
-                  <Apps catalog={data.catalog} settings={settings} edit={edit} />
+                  <Apps
+                    refresh={refresh}
+                    refreshing={refreshing}
+                    disabled={saving || !!refreshing}
+                    catalog={data.catalog}
+                    settings={settings}
+                    edit={edit}
+                  />
                 ) : (
                   <History {...data} />
                 )}
@@ -298,7 +312,7 @@ export default function EvilSettings({
                     <Button variant="ghost" onClick={discard} disabled={saving}>
                       Discard
                     </Button>
-                    <Button disabled={saving || refreshing} onClick={() => setReview(true)}>
+                    <Button disabled={saving || !!refreshing} onClick={() => setReview(true)}>
                       Save changes
                     </Button>
                   </>

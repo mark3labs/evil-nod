@@ -77,6 +77,7 @@ import { createDiscoveredOAuth } from '../src/providers/discovered/oauth.ts';
 import { createDiscoveredConnections } from '../src/server/discovered-connections.ts';
 import { transaction } from '../src/server/transaction.ts';
 import { registerLocalAccess } from '../src/server/access.ts';
+import { createPermissionCatalog } from '../src/server/evil/catalog.ts';
 import { createIntegrations, initializeIntegrationSchema } from '../src/server/integrations.ts';
 import { cachedIcons } from '../src/server/link-previews.ts';
 import { createErrorRedactor } from '../src/server/redaction.ts';
@@ -5694,10 +5695,104 @@ async function appsFixture(
     sessions,
     wakes,
     settles: () => settles,
+    restartService: async (ownerId = options.ownerId) => {
+      const instance = Fastify();
+      const service = await createIntegrations(pool, { ...options, ownerId });
+      service.registerRoutes(instance);
+      t.after(() => instance.close());
+      return service;
+    },
     callbacks,
     restart,
   };
 }
+
+test(
+  'a stalled account does not block discovery or grant access on another account',
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 5000 },
+  async (t) => {
+    const f = await appsFixture(t);
+    await f.connect('gmail');
+    await f.connect('slack');
+    const catalog = createPermissionCatalog(f.service);
+    const slack = deferred();
+    f.session.search = async (query) => {
+      if (query === 'gmail') {
+        await slack.promise;
+        throw new DOMException('synthetic-private', 'TimeoutError');
+      }
+      slack.resolve();
+      return { tools: { SLACK_SEND_MESSAGE: { parameters: {} } }, suggestions: [] };
+    };
+    const result = await catalog.refresh();
+    const gmail = result.catalog.find((item) => item.label.includes('gmail'))!;
+    assert.deepEqual(gmail.tools, []);
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0].includes(gmail.label));
+    assert.match(result.errors[0], /timeout/);
+    assert.doesNotMatch(result.errors[0], /synthetic-private/);
+    assert.deepEqual(
+      result.catalog.flatMap((item) => item.tools.map((tool) => tool.label)),
+      ['SLACK_SEND_MESSAGE'],
+    );
+  },
+);
+
+test(
+  'managed permission tools retain their original expiry and require exact revalidation after restart',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async (t) => {
+    const f = await appsFixture(t);
+    const { connectionId } = await f.connect('gmail');
+    const action = 'GMAIL_FETCH_EMAILS';
+    const queries: string[] = [];
+    let full = true;
+    f.session.search = async (query) => {
+      queries.push(query);
+      return {
+        tools: {
+          [action]: {
+            description: 'synthetic-private-description',
+            parameters: {},
+            hasFullSchema: full,
+          },
+        },
+        suggestions: [],
+      };
+    };
+    await f.service.execute('local-development', 'SEARCH_TOOLS', { query: 'fetch', connectionId });
+    const original = await createPermissionCatalog(f.service).identify(action, { connectionId });
+    assert.ok(original);
+    const stored = await f.pool.query(
+      'SELECT permission_tools FROM app_connections WHERE owner_id=$1 AND id=$2',
+      ['local-development', connectionId],
+    );
+    assert.doesNotMatch(JSON.stringify(stored.rows), /synthetic-private-description/);
+    assert.deepEqual(await (await f.restartService('other-owner')).permissionAccounts(), []);
+    const now = Date.now();
+    let minutes = 12;
+    t.mock.method(Date, 'now', () => now + minutes * 60_000);
+    const restarted = createPermissionCatalog(await f.restartService());
+    assert.deepEqual(await restarted.identify(action, { connectionId }), original);
+    assert.deepEqual(queries, ['fetch']);
+    minutes = 16;
+    assert.deepEqual((await restarted.list())[0]!.tools, []);
+    full = false;
+    const expired = createPermissionCatalog(await f.restartService());
+    await assert.rejects(expired.identify(action, { connectionId }), { statusCode: 409 });
+    full = true;
+    assert.deepEqual(await expired.identify(action, { connectionId }), original);
+    assert.equal((await expired.list())[0].tools[0].tool, original.tool);
+    assert.deepEqual(queries, ['fetch', action, action]);
+    await f.pool.query(
+      'UPDATE app_connections SET watch_revision=watch_revision+1 WHERE owner_id=$1 AND id=$2',
+      ['local-development', connectionId],
+    );
+    const rebound = createPermissionCatalog(await f.restartService());
+    assert.equal(await rebound.identify(action, { connectionId }), undefined);
+    assert.equal(queries.length, 3);
+  },
+);
 
 test(
   'Gmail scope failures preserve the account and its existing reconnect path',
@@ -11545,7 +11640,7 @@ test(
         let lists = 0;
         let calls = 0;
         const paths = () => [{ id: pathId, kind: 'mcp', endpoint, auth: 'bearer' }];
-        const discovered = await createDiscoveredConnections(pool, {
+        const options = {
           ownerId: owner,
           baseUrl: 'http://localhost:4310',
           grantVault: {
@@ -11584,7 +11679,9 @@ test(
             },
           },
           oauth: {} as Parameters<typeof createDiscoveredConnections>[1]['oauth'],
-        });
+        } satisfies Parameters<typeof createDiscoveredConnections>[1];
+        const restart = () => createDiscoveredConnections(pool, options);
+        const discovered = await restart();
         await pool.query(
           'INSERT INTO discovered_connections(id,owner_id,service,name,account_name,paths) VALUES($1,$2,$3,$4,$5,$6)',
           [
@@ -11599,6 +11696,7 @@ test(
         await grantVault.put(connectionId, 'synthetic-context-secret');
         return {
           discovered,
+          restart,
           connectionId,
           args: { connectionId, pathId, tool: 'read_rows', input: { tableId: 'synthetic-table' } },
           counts: () => ({ lists, calls }),
@@ -11661,10 +11759,47 @@ test(
         );
         assert.deepEqual(f.counts(), { lists: 1, calls: 0 });
       });
+      await t.test('only permission views reuse fresh redacted tools after restart', async (t) => {
+        const f = await fixture();
+        await f.discovered.refreshPermissionTools(
+          f.connectionId,
+          (await f.discovered.binding(f.connectionId))!,
+          AbortSignal.timeout(5000),
+        );
+        const details = await f.discovered.approvalDetails('CONNECTED_MCP_CALL', f.args);
+        const now = Date.now();
+        let minutes = 8;
+        t.mock.method(Date, 'now', () => now + minutes * 60_000);
+        const restarted = await f.restart();
+        const tools = async () =>
+          (await restarted.permissionAccounts()).find((a) => a.connectionId === f.connectionId)!
+            .paths[0].tools;
+        const restored = await tools();
+        assert.equal(JSON.stringify(restored[0]), JSON.stringify(details.tool));
+        assert.doesNotMatch(JSON.stringify(restored), /synthetic-context-secret/);
+        assert.equal(f.counts().lists, 1);
+        f.failList();
+        await assert.rejects(
+          restarted.permissionAccounts(f.connectionId, f.args.pathId),
+          /Synthetic catalog is unavailable/,
+        );
+        minutes = 11;
+        assert.deepEqual(await tools(), []);
+      });
       await t.test('a replaced endpoint with the same path ID gets its own catalog', async () => {
         const f = await fixture();
+        await f.discovered.refreshPermissionTools(
+          f.connectionId,
+          (await f.discovered.binding(f.connectionId))!,
+          AbortSignal.timeout(5000),
+        );
         const first = await f.discovered.approvalDetails('CONNECTED_MCP_CALL', f.args);
         await f.replacePath();
+        const accounts = await (await f.restart()).permissionAccounts();
+        assert.deepEqual(
+          accounts.find((a) => a.connectionId === f.connectionId)!.paths[0].tools,
+          [],
+        );
         const second = await f.discovered.approvalDetails('CONNECTED_MCP_CALL', f.args);
         assert.ok(second.tool);
         assert.match(second.tool.description!, /replacement\.example\.test/);
