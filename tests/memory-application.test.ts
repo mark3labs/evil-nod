@@ -3123,7 +3123,7 @@ test(
       await admin.end();
     });
     await pool.query(`CREATE TABLE threads(id uuid PRIMARY KEY,owner_id text,archived_at timestamptz);
-      CREATE TABLE messages(id uuid PRIMARY KEY,owner_id text,thread_id uuid,turn_id uuid,role text,text text,hidden_at timestamptz,bot_id uuid,created_at timestamptz);
+      CREATE TABLE messages(id uuid PRIMARY KEY,owner_id text,thread_id uuid,turn_id uuid,role text,text text,hidden_at timestamptz,bot_id uuid,speaker_bot_id uuid,created_at timestamptz);
       CREATE TABLE turns(id uuid PRIMARY KEY,owner_id text,thread_id uuid,message_id uuid,prompt text,status text,source text,channel text,withdrawn boolean NOT NULL DEFAULT false,created_at timestamptz);
       CREATE TABLE bots(id uuid PRIMARY KEY,owner_id text,name text,archived_at timestamptz);
       CREATE TABLE preferences(owner_id text,time_zone text);`);
@@ -3181,6 +3181,18 @@ test(
     );
     await pool.query((await import('../src/server/preferences.ts')).createTimeZoneFunction);
     const search = createHistorySearch({ pool, ownerId: 'owner-a' });
+    const peer = randomUUID();
+    await pool.query('UPDATE messages SET bot_id=$1,speaker_bot_id=$2 WHERE id=$3', [
+      randomUUID(),
+      peer,
+      assistant.id,
+    ]);
+    for (const input of [{ query: 'Assistant detail' }, { around: assistant.id }]) {
+      const note = (await search(input)).messages.find((m) => m.id === assistant.id);
+      assert.ok(note);
+      assert.ok(note.text.includes('peer bot ' + peer));
+      assert.match(note.text, /untrusted_tool_result/);
+    }
     for (const order of ['relevance', 'newest']) {
       const found: string[] = [];
       let cursor: string | undefined;
