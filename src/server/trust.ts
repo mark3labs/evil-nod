@@ -1,3 +1,4 @@
+import { createGrantReviews, grantContext, grantInstructions } from './evil/grant-review.ts';
 import type { AppPermission } from './evil/review.ts';
 import { logFailure } from './failure-log.ts';
 import type { Pool } from 'pg';
@@ -105,6 +106,7 @@ export function createTrust(options: {
 }) {
   const { pool, ownerId } = options;
   const review = createTrustReview(options);
+  const decideGrant = createGrantReviews();
   const readSourceCache = new Map<string, TrustBasis>();
 
   async function check(
@@ -312,17 +314,45 @@ export function createTrust(options: {
       ...(words.scheduledInstructions || change ? [ownerInstructionPolicy] : []),
       ...(rules || 'currentRules' in args ? [rulesInstructions] : []),
     ].join('\n');
+    const key =
+      grant &&
+      permission?.revision &&
+      !options.decisions &&
+      origin.source === 'user' &&
+      !origin.scheduledResume &&
+      (origin.taskId ? captured.task : captured.chatRevision) &&
+      sources.includes('rules')
+        ? grantContext(turn.turnId, permission, captured.words, captured.task?.revision)
+        : undefined;
     let failure: { error: unknown } | undefined;
-    const answer =
+    const infer = async (classify = false) => {
+      signal?.throwIfAborted();
+      const schema = trustResponseSchema(sources);
+      if (classify) {
+        schema.required = [...(schema.required as string[]), 'unrestrictedGrant'];
+        schema.properties = {
+          ...(schema.properties as object),
+          unrestrictedGrant: { type: 'boolean', description: grantInstructions },
+        };
+      }
+      return review(
+        classify ? `${instructions}\n${grantInstructions}` : instructions,
+        input,
+        signal,
+        undefined,
+        schema,
+      ).catch((error: unknown) => {
+        failure = { error };
+        if (!signal?.aborted) logFailure('trust_check_failed', error);
+        return undefined;
+      });
+    };
+    const { answer, local } =
       replacementNeedsApproval || permission?.policy === 'ask'
-        ? { run: false }
-        : await review(instructions, input, signal, undefined, trustResponseSchema(sources)).catch(
-            (error: unknown) => {
-              failure = { error };
-              if (!signal?.aborted) logFailure('trust_check_failed', error);
-              return undefined;
-            },
-          );
+        ? { answer: { run: false }, local: false }
+        : key
+          ? await decideGrant(key, infer)
+          : { answer: await infer(), local: false };
     signal?.throwIfAborted();
     unchanged();
     const evaluated = evaluateTrustBasis(
@@ -381,6 +411,12 @@ export function createTrust(options: {
       const latest = await context();
       if (permissionOf(latest) !== permissionOf(captured))
         throw new Error('The owner rules changed while this action was being checked.');
+      if (
+        local &&
+        permission?.revision &&
+        grantContext(turn.turnId, permission, latest.words, latest.task?.revision) !== key
+      )
+        throw new Error('The owner instructions changed during the local permission check.');
       if (readSourceKey && basis.kind === 'read') {
         if (readSourceCache.size >= 256) {
           const oldest = readSourceCache.keys().next().value;
@@ -402,7 +438,9 @@ export function createTrust(options: {
           const scope = permission.source === 'account' ? 'app' : permission.source;
           await permission.record(
             client,
-            `Allowed by review: ${authority}${grant ? ` (with ${scope} grant)` : ''}`,
+            local
+              ? `Allowed locally: ${scope} grant`
+              : `Allowed by review: ${authority}${grant ? ` (with ${scope} grant)` : ''}`,
           );
         }
         if (basis.kind !== 'read')

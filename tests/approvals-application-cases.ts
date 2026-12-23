@@ -4545,6 +4545,45 @@ export const approvalCases = inParts(
               assert.match((await latest()).policy, new RegExp(`owner rule .*${scope} grant`));
             }
             assert.equal(writes(), before + 5);
+            await pool.query('UPDATE threads SET chat_cleared_at=now() WHERE owner_id=$1', [
+              ownerId,
+            ]);
+            await pool.query("UPDATE preferences SET rules='' WHERE owner_id=$1", [ownerId]);
+            for (const unrestricted of [true, false]) {
+              let reviews = 0;
+              sendReview = (schema) => {
+                reviews++;
+                return {
+                  run: true,
+                  source: 'rules',
+                  rule: false,
+                  ...(Object(schema).properties.unrestrictedGrant
+                    ? { unrestrictedGrant: unrestricted }
+                    : {}),
+                };
+              };
+              const text = unrestricted
+                ? 'Use the granted tool without limits.'
+                : 'Only send synthetic reports to the named recipient.';
+              batches.set(text, {
+                subagents: false,
+                sequential: true,
+                calls: [1, 2, 3].map((n) => ({
+                  action,
+                  args: { ...args, subject: `Batch ${unrestricted} ${n}` },
+                })),
+              });
+              const response = await request('POST', '/api/messages', { text });
+              await waitFor(response.json().turnId, 'succeeded');
+              assert.equal(reviews, unrestricted ? 1 : 3);
+              const decisions = (await request('GET', url)).json().history.slice(0, 3);
+              assert.equal(
+                decisions.filter((d: { policy: string }) => d.policy.startsWith('Allowed locally'))
+                  .length,
+                unrestricted ? 2 : 0,
+              );
+            }
+            assert.equal(writes(), before + 11);
             settings.policy = 'standard';
             entry.tools[tool] = 'ask';
             await save();
@@ -4566,7 +4605,7 @@ export const approvalCases = inParts(
             plans.set(text, { tool: 'apps', action, args: { ...args, subject: 'Denied' } });
             const blocked = await request('POST', '/api/messages', { text });
             await waitFor(blocked.json().turnId, 'failed|succeeded');
-            assert.equal(writes(), before + 5);
+            assert.equal(writes(), before + 11);
             const { history } = (await request('GET', url)).json();
             assert.equal(history[0].policy, 'Denied');
             assert.doesNotMatch(
