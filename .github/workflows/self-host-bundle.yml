@@ -53,9 +53,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-24.04
+            runner: blacksmith-4vcpu-ubuntu-2404
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
@@ -121,7 +121,7 @@ jobs:
     name: Prepare private server release
     needs: bundle
     if: github.repository == 'n8n-io/nod' && github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref == 'refs/heads/main' && github.event.repository.private
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     environment: release
     permissions:

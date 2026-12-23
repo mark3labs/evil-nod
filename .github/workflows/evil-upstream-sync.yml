@@ -14,7 +14,7 @@ concurrency: evil-upstream-sync
 jobs:
   sync:
     if: github.repository == 'mark3labs/evil-nod' && github.ref == 'refs/heads/evil'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     outputs:
       merge_ref: ${{ steps.review.outputs.merge_ref }}

@@ -22,7 +22,7 @@ env:
 jobs:
   prepare:
     if: github.repository == 'mark3labs/evil-nod' && (github.ref == 'refs/heads/evil' || (github.event_name == 'push' && !github.event.deleted))
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     outputs:
       version: ${{ steps.tag.outputs.version }}
     steps:
@@ -54,9 +54,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-24.04
+            runner: blacksmith-4vcpu-ubuntu-2404
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -116,7 +116,7 @@ jobs:
     permissions:
       packages: write
       contents: read
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
       - name: Publish multi-platform tags
@@ -138,7 +138,7 @@ jobs:
     needs: [prepare, publish]
     permissions:
       contents: write
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Publish GitHub release with generated notes
         env:

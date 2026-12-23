@@ -45,7 +45,7 @@ concurrency:
 jobs:
   build:
     name: Linux x64 Flatpak
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 120
     environment:
       name: ${{ github.ref == 'refs/heads/main' && inputs.source != '' && 'release' || 'linux-preview' }}
