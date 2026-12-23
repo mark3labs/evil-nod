@@ -179,9 +179,13 @@ export async function registerPermissions(
     reply.header('Cache-Control', 'no-store');
     return { ...(await snapshot()), catalog: (await catalog?.list()) ?? [] };
   });
-  app.post(`${path}/refresh`, async (_request, reply) => {
+  app.post(`${path}/refresh`, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const refreshed = catalog ? await catalog.refresh() : { catalog: [], errors: [] };
+    const parsed = z.strictObject({ account: hash }).optional().safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid permission account.' });
+    const refreshed = catalog
+      ? await catalog.refresh(parsed.data?.account)
+      : { catalog: [], errors: [] };
     return { ...refreshed, ...(await snapshot()) };
   });
   app.put(path, { bodyLimit: 256 * 1024 }, async (request, reply) => {

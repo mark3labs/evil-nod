@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { connectionCode } from '../../ports/integrations.ts';
 import { serviceFailureReason } from '../analytics-connections.ts';
+import { abortable } from '../abortable.ts';
 import { appRequestUrl } from '../app-requests.ts';
 import type { createIntegrations } from '../integrations.ts';
 import { permissionTarget } from './permissions.ts';
@@ -11,17 +12,18 @@ type Account = Awaited<ReturnType<Integrations['permissionAccounts']>>[number];
 type Operation = {
   action: string;
   label: string;
-  definition: unknown;
+  definition?: unknown;
+  fingerprint?: string;
   pathId?: string;
   matches?: (prepared: Record<string, unknown>, details?: unknown) => boolean;
 };
 
 function operations(account: Account): Operation[] {
   if ('tools' in account)
-    return account.tools.map(({ action, schema }) => ({
+    return account.tools.map(({ action, fingerprint }) => ({
       action,
       label: action,
-      definition: schema,
+      fingerprint,
     }));
   return account.paths.flatMap(({ path, tools }, index): Operation[] => {
     const pathId = path.id;
@@ -102,6 +104,12 @@ function operations(account: Account): Operation[] {
 }
 
 function target(account: Account, operation: Operation) {
+  if (operation.fingerprint)
+    return {
+      account: permissionTarget(account.connectionId, account.binding, 'account', 'account')
+        .account,
+      tool: operation.fingerprint,
+    };
   return permissionTarget(
     account.connectionId,
     account.binding,
@@ -111,10 +119,13 @@ function target(account: Account, operation: Operation) {
 }
 
 export function createPermissionCatalog(integrations: Integrations) {
+  function accountId(entry: Account) {
+    return permissionTarget(entry.connectionId, entry.binding, 'account', 'account').account;
+  }
   async function list() {
     const accounts = await integrations.permissionAccounts();
     return accounts.map((entry) => {
-      const { account } = permissionTarget(entry.connectionId, entry.binding, 'account', 'account');
+      const account = accountId(entry);
       const tools = operations(entry).map((operation) => ({
         tool: target(entry, operation).tool,
         label: operation.label,
@@ -122,10 +133,9 @@ export function createPermissionCatalog(integrations: Integrations) {
       return { account, label: `${entry.label} · ${account.slice(0, 8)}`, tools };
     });
   }
-  async function refresh() {
+  async function refresh(selected?: string) {
     const errors: string[] = [];
     function failed(source: string, error: unknown) {
-      if (errors.length >= 10) return;
       const fields = Object(error);
       const status = [fields.upstreamStatus, fields.status, fields.statusCode].find(
         (value) => Number.isInteger(value) && value >= 100 && value <= 599,
@@ -138,14 +148,34 @@ export function createPermissionCatalog(integrations: Integrations) {
         .join(', ');
       errors.push(`${source} tool discovery failed${details ? ` (${details})` : ''}.`);
     }
-    await integrations.refreshPermissionTools(failed).catch((error) => failed('App', error));
+    const accounts = (await integrations.permissionAccounts()).filter(
+      (entry) => !selected || accountId(entry) === selected,
+    );
+    if (selected && !accounts.length)
+      throw Object.assign(new Error('This connected account changed. Reload permissions.'), {
+        statusCode: 409,
+      });
+    const queue = accounts.values();
+    const deadline = AbortSignal.timeout(45_000);
+    async function worker() {
+      for (const entry of queue) {
+        const signal = AbortSignal.any([deadline, AbortSignal.timeout(15_000)]);
+        try {
+          signal.throwIfAborted();
+          await abortable(integrations.refreshPermissionTools(entry, signal), signal);
+        } catch (error) {
+          failed(`${entry.label} · ${accountId(entry).slice(0, 8)}`, error);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, accounts.length) }, worker));
     const catalog = await list().catch((error) => {
       failed('App', error);
       return [];
     });
     return { catalog, errors };
   }
-  let refreshing: ReturnType<typeof refresh> | undefined;
+  let refreshing: { selected?: string; result: ReturnType<typeof refresh> } | undefined;
   return {
     async unlisted(connectionId: string, action: string) {
       if (!z.uuid().safeParse(connectionId).success) return;
@@ -158,10 +188,16 @@ export function createPermissionCatalog(integrations: Integrations) {
         };
     },
     list,
-    refresh() {
-      return (refreshing ??= refresh().finally(() => {
+    refresh(selected?: string) {
+      if (refreshing) {
+        if (refreshing.selected === selected) return refreshing.result;
+        throw Object.assign(new Error('Another tool refresh is in progress.'), { statusCode: 409 });
+      }
+      const result = refresh(selected).finally(() => {
         refreshing = undefined;
-      }));
+      });
+      refreshing = { selected, result };
+      return result;
     },
     async identify(action: string, prepared: Record<string, unknown>, details?: unknown) {
       const { connectionId } = prepared;

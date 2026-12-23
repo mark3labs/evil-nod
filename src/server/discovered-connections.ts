@@ -61,6 +61,7 @@ type AccountRow = {
   account_id: string;
   paths: AccessPath[];
   reconnect_required: boolean;
+  permission_tools: Record<string, { binding: string; at: number; definition: string }>;
 };
 type ProposalRow = {
   id: string;
@@ -278,6 +279,7 @@ export async function createDiscoveredConnections(
     );
     ALTER TABLE discovered_connections ADD COLUMN IF NOT EXISTS account_id uuid NOT NULL DEFAULT gen_random_uuid(),
       ADD COLUMN IF NOT EXISTS reconnect_required boolean NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS permission_tools jsonb NOT NULL DEFAULT '{}',
       ADD COLUMN IF NOT EXISTS replaced_at timestamptz,
       ADD COLUMN IF NOT EXISTS display_name text;
     ALTER TABLE discovered_connection_proposals ADD COLUMN IF NOT EXISTS oauth_status text,
@@ -754,7 +756,7 @@ export async function createDiscoveredConnections(
           throw error('A newer sign-in exists for this account. Use the newest link.', 409);
         await client.query(
           `UPDATE discovered_connections SET name=$4,account_name=$5,paths=$6,account_id=gen_random_uuid(),
-           reconnect_required=false,replaced_at=$7 WHERE id=$1 AND owner_id=$2 AND service=$3`,
+           permission_tools='{}',reconnect_required=false,replaced_at=$7 WHERE id=$1 AND owner_id=$2 AND service=$3`,
           [
             idToSave,
             owner,
@@ -1201,6 +1203,11 @@ export async function createDiscoveredConnections(
     );
     if (changed.rowCount) options.refresh?.();
   }
+  function catalogKey(row: AccountRow, path: AccessPath) {
+    return createHash('sha256')
+      .update(JSON.stringify([owner, row.id, row.account_id, row.paths, path]))
+      .digest('hex');
+  }
   const catalogs = new Map<
     string,
     {
@@ -1217,11 +1224,12 @@ export async function createDiscoveredConnections(
     mode: 'current' | 'stale' | 'refresh' = 'current',
   ): Promise<DiscoveredCatalog> {
     signal?.throwIfAborted();
-    const key = JSON.stringify([row.id, row.account_id, path]);
+    const key = catalogKey(row, path);
     const cached = catalogs.get(key);
     const allowStale = mode === 'stale';
     if (cached && (!cached.current || (mode !== 'refresh' && Date.now() - cached.at < catalogMs)))
       return allowStale && cached.ready ? cached.ready : cached.value;
+    const at = Date.now();
     const value = (async () => {
       await assertBinding(row);
       signal?.throwIfAborted();
@@ -1258,17 +1266,32 @@ export async function createDiscoveredConnections(
           );
         });
       signal?.throwIfAborted();
-      await assertBinding(row);
+      const redacted = tools.map((tool) => redact(tool, token) as DiscoveredTool);
+      if (mode === 'refresh') {
+        const saved = await pool.query(
+          `UPDATE discovered_connections SET permission_tools=permission_tools || $5::jsonb
+         WHERE owner_id=$1 AND id=$2 AND account_id=$3 AND paths=$4::jsonb AND NOT reconnect_required`,
+          [
+            owner,
+            row.id,
+            row.account_id,
+            JSON.stringify(row.paths),
+            { [path.id]: { binding: key, at, definition: JSON.stringify(redacted) } },
+          ],
+        );
+        if (!saved.rowCount)
+          throw Object.assign(error('This connected account changed.', 409), { notRun: true });
+      } else await assertBinding(row);
       signal?.throwIfAborted();
       return {
-        tools: tools.map((tool) => redact(tool, token) as DiscoveredTool),
+        tools: redacted,
         ...(instructions
           ? { instructions: String(redact(instructions, token)).slice(0, 20_000) }
           : {}),
       };
     })();
     const entry = {
-      at: Date.now(),
+      at,
       value,
       ready: cached?.ready,
       current: undefined as DiscoveredCatalog | undefined,
@@ -1609,19 +1632,23 @@ export async function createDiscoveredConnections(
     );
     return rows;
   }
-  async function refreshPermissionTools(signal: AbortSignal, failed: (error: unknown) => void) {
-    for (const row of await permissionRows()) {
-      for (const path of row.paths) {
-        if (path.kind !== 'mcp') continue;
-        signal.throwIfAborted();
-        await catalog(
-          row,
-          path,
-          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-          'refresh',
-        ).catch(failed);
-      }
+  async function refreshPermissionTools(
+    connectionId: string,
+    expected: string,
+    signal: AbortSignal,
+  ) {
+    const [row] = await permissionRows(connectionId);
+    if (!row || JSON.stringify([row.account_id, row.paths]) !== expected)
+      throw error('This connected account changed.', 409);
+    let failure: unknown;
+    for (const path of row.paths) {
+      if (path.kind !== 'mcp') continue;
+      signal.throwIfAborted();
+      await catalog(row, path, signal, 'refresh').catch((error) => {
+        failure ??= error;
+      });
     }
+    if (failure) throw failure;
   }
   async function permissionAccounts(connectionId?: string, pathId?: string) {
     const rows = await permissionRows(connectionId);
@@ -1637,7 +1664,17 @@ export async function createDiscoveredConnections(
         .filter(Boolean)
         .join(' · '),
       paths: row.paths.map((path) => {
-        const cached = catalogs.get(JSON.stringify([row.id, row.account_id, path]));
+        const key = catalogKey(row, path);
+        const cached = catalogs.get(key);
+        const saved = row.permission_tools[path.id];
+        if (
+          !connectionId &&
+          !cached?.current &&
+          saved?.binding === key &&
+          saved.at <= Date.now() &&
+          Date.now() - saved.at < catalogMs
+        )
+          return { path, tools: JSON.parse(saved.definition) as DiscoveredTool[] };
         const tools =
           cached && Date.now() - cached.at < catalogMs ? cached.current?.tools : undefined;
         return { path, tools: tools ?? [] };

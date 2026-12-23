@@ -1,3 +1,4 @@
+import { abortable } from './abortable.ts';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { PoolClient } from 'pg';
@@ -71,22 +72,6 @@ Return only JSON {"reads":[{"tool":"exact name from tools","args":{}}]}. Supply 
 
 function currentTime(timeZone: string | null) {
   return { now: localTimestamp(timeZone ?? 'UTC', new Date()), timeZone };
-}
-
-async function abortable<T>(operation: Promise<T>, signal: AbortSignal) {
-  let aborted: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_, reject) => {
-        aborted = () => reject(signal.reason);
-        signal.addEventListener('abort', aborted, { once: true });
-        if (signal.aborted) aborted();
-      }),
-    ]);
-  } finally {
-    if (aborted) signal.removeEventListener('abort', aborted);
-  }
 }
 
 const plain = (text: string) =>
