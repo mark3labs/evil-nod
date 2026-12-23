@@ -52,13 +52,13 @@ The maintenance tooling touches two upstream files: `package.json` exposes the c
 
 With Actions enabled and permission to create pull requests, **Evil Nod upstream sync** checks upstream daily at 07:27 UTC. You can also run it manually on `evil`. It opens one draft PR at a time from `sync/auto-<commit>` directly at the upstream commit. It never advances `main` or merges a PR. Review the existing draft before taking another update.
 
-Check the linked Actions run for merge conflicts and whitespace errors. The workflow checks Git objects without executing incoming code. If GitHub refuses to create the branch, use the local sync procedure instead. Run affected project checks locally, since token-created PRs may not trigger CI. Resolve conflicts on a local sync branch, not by changing the upstream mirror. Use **Create a merge commit** so Git retains the upstream history.
+Check the linked Actions run for merge conflicts and whitespace errors. The write-enabled job only inspects Git objects. It calls **Evil Nod sync CI** directly because automation-created PRs may not trigger normal PR workflows. A separate read-only runner checks out the PR merge result, checks Compose drift, formatting, app contracts, types, lint and UI, then builds and runs the full application test suite with disposable PostgreSQL and Chromium. Manual `sync/*` PRs into `evil` run the same checks. Verify that the tested merge still matches the current PR before merging. If GitHub refuses to create the branch, use the local sync procedure instead. Resolve conflicts on a local sync branch, not by changing the upstream mirror. Use **Create a merge commit** so Git retains the upstream history.
 
 The fork removes the schedules from `ci.yml`, `evals.yml`, `security.yml` and `self-host-bundle.yml` on `evil`. Review those files during sync to avoid enabling upstream jobs unintentionally.
 
 ## Run with Docker Compose
 
-Once the four GHCR packages are public, use the [pull-only Compose file](../deployment/evil/compose.yaml) on a Linux AMD64 or ARM64 host with Docker Engine 25 or later, Compose v2 and OpenSSL. No checkout or local build is needed. In a new directory, download the files and review the setup script before running it:
+Use the [pull-only Compose file](../deployment/evil/compose.yaml) on a Linux AMD64 or ARM64 host with Docker Engine 25 or later, Compose v2 and OpenSSL. No checkout or local build is needed. In a new directory, download the files and review the setup script before running it:
 
 ```sh
 base=https://raw.githubusercontent.com/mark3labs/evil-nod/evil/deployment
@@ -81,6 +81,19 @@ For upgrades, back up the data and keep the same project name, volume names and 
 
 ### Publish images
 
-Run **Evil Nod images** on `evil` in GitHub Actions. By default it builds and tests without publishing. Select **Publish** to push the server, browser, workspace and runtime packages to `ghcr.io/mark3labs/evil-nod-<service>`. Each native runner pushes its architecture tag after its stack passes. Only after both pass does the workflow publish multi-platform commit and `latest` tags. After the first publication, make all four packages public in GitHub Packages and verify an anonymous pull.
+Run **Evil Nod images** on `evil` in GitHub Actions. By default it builds and tests without publishing. Select **Publish** to push the server, browser, workspace and runtime packages to `ghcr.io/mark3labs/evil-nod-<service>`. Each native runner pushes its architecture tag after its stack passes. Only after both pass does the workflow publish multi-platform commit and `latest` tags. Docker Bake caches intermediate layers per service and architecture in GitHub Actions and imports inline cache metadata from the last published images. A cache miss still builds from source.
 
 After an upstream Compose change, run `node scripts/evil/compose.mjs` with the repository dependencies installed and review the generated diff. The runtime image packages the restricted Docker proxy so users don't need a host copy of the script.
+
+### Release a stable version
+
+Version Evil Nod independently of upstream desktop releases. Choose the next higher `MAJOR.MINOR.PATCH`: bump major for incompatible changes, minor for compatible features and patch for fixes. Tag a reviewed commit on `evil` with `evil-v` followed by the version. For example, when authorized to publish:
+
+```sh
+git switch evil
+git pull --ff-only origin evil
+git tag -a evil-v1.2.3 -m 'Evil Nod 1.2.3'
+git push origin refs/tags/evil-v1.2.3
+```
+
+The tag push starts one build and publication run. The workflow rejects malformed versions and commits outside `evil` history. Both platforms must pass before publishing `1.2.3`, the commit SHA and `latest`. GitHub then creates the release with generated notes. Use the matching Git tag for the Compose file and `NOD_IMAGE_TAG=1.2.3` for images. Never move or reuse release tags. Publishing an older version would move `latest` backwards.
