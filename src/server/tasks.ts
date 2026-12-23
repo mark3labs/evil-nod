@@ -235,7 +235,7 @@ export function createTasks(options: {
            COALESCE(${activeHandoffSql},false) AS handoff,
            COALESCE(q.text,CASE WHEN u.status='cancelled' THEN continuation.text END) AS question,
            COALESCE(q.id,CASE WHEN u.status='cancelled' THEN continuation.id END) AS question_message_id,
-           t.finish_message_id,CASE WHEN t.report_main OR (t.coordinator_id IS NOT NULL AND origin.bot_id IS NULL) THEN t.main_message_id END AS main_message_id,t.main_result_id,t.coordinator_id,
+           t.finish_message_id,CASE WHEN (t.report_main OR t.coordinator_id IS NOT NULL) AND origin.bot_id IS NULL THEN t.main_message_id END AS main_message_id,t.main_result_id,t.coordinator_id,
            (SELECT name FROM bots b WHERE b.owner_id=t.owner_id AND b.id=t.bot_id) AS bot_name,
            t.model,t.bot_id,CASE WHEN t.session_id=t.id THEN ${workKindSql('t', 'NULL')} END AS work,
            work_schedule.model AS schedule_model
@@ -614,7 +614,7 @@ export function createTasks(options: {
     if (request.action === 'list') return { tasks: (await read(client)).filter(sameChat) };
     const own = async (ids: string[]) => {
       const { rows } = await client.query<{ id: string }>(
-        `SELECT id FROM tasks WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND (bot_id IS NOT DISTINCT FROM $3::uuid OR ($4 AND ($5 OR report_main OR (coordinator_id IS NOT NULL AND EXISTS(SELECT 1 FROM messages origin WHERE origin.owner_id=$1 AND origin.id=tasks.main_message_id AND origin.bot_id IS NULL)))))`,
+        `SELECT id FROM tasks WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND (bot_id IS NOT DISTINCT FROM $3::uuid OR ($4 AND ($5 OR ((report_main OR coordinator_id IS NOT NULL) AND EXISTS(SELECT 1 FROM messages origin WHERE origin.owner_id=$1 AND origin.id=tasks.main_message_id AND origin.bot_id IS NULL)))))`,
         [ownerId, ids, current.bot_id ?? null, main, request.action === 'stop'],
       );
       if (rows.length !== new Set(ids).size) throw failure('That task belongs to another chat.');
@@ -835,7 +835,7 @@ export function createTasks(options: {
           ]);
           await client.query(
             `UPDATE tasks SET main_message_id=message_id,message_id=$3,report_main=$4,coordinator_id=$5 WHERE id=$1 AND owner_id=$2`,
-            [id, ownerId, starter, !peer && !coordinator, coordinator?.id],
+            [id, ownerId, starter, !coordinator, coordinator?.id],
           );
           if (peer && sourceMessageId && messageId) {
             await client.query(
@@ -1156,7 +1156,7 @@ export function createTasks(options: {
             FROM turns u JOIN tasks t ON t.id=u.task_id AND t.owner_id=u.owner_id
             JOIN messages origin ON origin.id=t.main_message_id AND origin.owner_id=t.owner_id
             LEFT JOIN messages m ON m.id=t.finish_message_id AND m.owner_id=t.owner_id AND m.bot_id=t.bot_id AND m.role='assistant'
-            WHERE u.id=$1 AND u.owner_id=$2 AND t.state IN ('done','cancelled') AND (t.report_main OR (origin.bot_id IS NOT NULL AND t.coordinator_id IS NULL AND t.revision=1)) AND t.main_result_id IS NULL
+            WHERE u.id=$1 AND u.owner_id=$2 AND t.state IN ('done','cancelled') AND t.report_main AND t.main_result_id IS NULL
               AND t.turn_id=u.id AND t.revision=t.applied_revision AND (m.id IS NOT NULL OR t.result<>'')
             RETURNING id,turn_id
           ), stamped AS (UPDATE tasks t SET main_result_id=d.id FROM delivered d WHERE t.turn_id=d.turn_id AND t.owner_id=$2 RETURNING t.finish_message_id)

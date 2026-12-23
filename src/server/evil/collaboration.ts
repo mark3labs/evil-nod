@@ -45,7 +45,9 @@ export async function recordCollaboration(
   ownerId: string,
   event: Omit<CollaborationEvent, 'createdAt' | 'id'>,
 ) {
-  const { from, to, group, body, taskId, sentId, receivedId } = event;
+  const { group, body, taskId, sentId, receivedId } = event;
+  const from = event.from.toLowerCase();
+  const to = event.to.toLowerCase();
   const { rules } = await policy(client, ownerId, true);
   const rule = rules.find((r) => r.from === from && r.to === to);
   const kind = taskId === null ? 'message' : 'task';

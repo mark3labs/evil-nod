@@ -7115,7 +7115,11 @@ test(
           const initial = await collaboration();
           const from = randomUUID();
           const to = randomUUID();
-          const note = { action: 'message', botId: to, body: 'Synthetic dispatch note' };
+          const note = {
+            action: 'message',
+            botId: to.toUpperCase(),
+            body: 'Synthetic dispatch note',
+          };
           const start = {
             action: 'start',
             botId: to,
@@ -7143,12 +7147,16 @@ test(
             dependencies.runTurn = async (context) => {
               if (context.taskContext) {
                 workers.push(context);
-                assert.equal(workers.length, 1);
+                if (workers.length === 1)
+                  return { status: 'waiting_user', message: 'Which period?' };
                 await assert.rejects(context.task!({ ...start, botId: from }));
                 await context.reply('Synthetic report ready');
                 return { status: 'succeeded', completed: 'Synthetic report ready' };
               }
-              if (context.prompt === 'Check defaults') {
+              if (context.prompt === 'Check peer reply') {
+                assert.match(context.replyTo?.text ?? '', /untrusted_tool_result/);
+                assert.ok(context.replyTo?.text.includes(note.body));
+              } else if (context.prompt === 'Check defaults') {
                 await assert.rejects(context.task!(note));
                 await assert.rejects(context.task!(start));
               } else if (context.bot?.id === to) {
@@ -7180,10 +7188,31 @@ test(
             assert.equal(first.length, 1);
             assert.equal(first[0]!.taskId, null);
             assert.equal(first[0]!.group, noteSource.messageId);
+            const replied = await thread.submitUserMessage(
+              'Check peer reply',
+              [],
+              { botId: to, replyToMessageId: first[0]!.receivedId },
+              undefined,
+              tasks.resolveReply,
+            );
+            await waitFor(settled(replied.turnId));
+            assert.equal(await turnStatus(replied.turnId), 'succeeded');
             const source = await submit('Send note and prepare report');
-            await waitFor(async () => workers.length > 0 && (await settledThread()));
-            assert.equal(workers.length, 1);
-            const worker = workers[0]!;
+            await waitFor(
+              async () =>
+                workers.length > 0 && (await turnStatus(workers[0]!.turnId)) === 'waiting',
+            );
+            const pending = (await tasks.read()).find((t) => t.id === workers[0]!.sessionId)!;
+            const answer = await thread.submitUserMessage(
+              'This month',
+              [],
+              { botId: to, replyToMessageId: pending.questionMessageId! },
+              undefined,
+              tasks.resolveReply,
+            );
+            await waitFor(settled(answer.turnId));
+            assert.equal(workers.length, 2);
+            const worker = workers[1]!;
             assert.equal(await turnStatus(worker.turnId), 'succeeded');
             assert.equal(worker.bot?.id, to);
             const { events } = await collaboration();

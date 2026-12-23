@@ -87,7 +87,7 @@ export default function CollaborationDialog({ bot, onClose }: { bot: Bot; onClos
       onClose();
     } catch (cause) {
       setError(failure('save', cause));
-      setStale(cause instanceof ApiError && cause.status === 409);
+      setStale(cause instanceof ApiError && (cause.status === 409 || cause.status === 400));
       setSaving(false);
     }
   }

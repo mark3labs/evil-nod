@@ -69,7 +69,7 @@ export function BotChat({
         .join()
     : '';
   const collaboration = useCollaboration(bot.id);
-  const version = `${collaboration.messages.size}:${chatTurns.map((turn) => `${turn.id}${turn.status}`).join()}:${passedTurns}:${bot.status}:${bot.latestReply?.id ?? ''}:${bot.lastMessage?.text ?? ''}:${bot.question ?? ''}`;
+  const version = `${chatTurns.map((turn) => `${turn.id}${turn.status}`).join()}:${passedTurns}:${bot.status}:${bot.latestReply?.id ?? ''}:${bot.lastMessage?.text ?? ''}:${bot.question ?? ''}`;
   const onLoaded = useRef(onMessagesLoaded);
   onLoaded.current = onMessagesLoaded;
   const activeTurnIds = useRef(new Set<string>());
@@ -96,7 +96,7 @@ export function BotChat({
       .catch((cause) => {
         if (request.current === current) setFailure(errorMessage(cause));
       });
-  }, [bot.id, version, attempt]);
+  }, [bot.id, version, attempt, collaboration.messages]);
   const latest = page?.messages.at(-1)?.createdAt;
   useEffect(() => {
     if (visible && !covered && latest) onRead(bot.id, latest);

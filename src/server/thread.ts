@@ -1353,7 +1353,7 @@ export async function cancelTurns(
     `($3::uuid IS NULL OR ${alias}session_id=$3 OR EXISTS(SELECT 1 FROM tasks child
        WHERE child.owner_id=$2 AND child.coordinator_id=$3 AND child.state='open' AND child.session_id=${alias}session_id))
      AND ($6 OR $3::uuid IS NOT NULL OR ${alias}bot_id IS NOT DISTINCT FROM $5::uuid OR
-       EXISTS(SELECT 1 FROM tasks delegated JOIN messages start ON start.owner_id=delegated.owner_id AND start.id=delegated.main_message_id WHERE delegated.owner_id=$2 AND delegated.session_id=${alias}session_id AND start.bot_id IS NOT DISTINCT FROM $5::uuid AND (delegated.report_main OR delegated.coordinator_id IS NOT NULL OR start.bot_id IS NOT NULL)))
+       EXISTS(SELECT 1 FROM tasks delegated JOIN messages start ON start.owner_id=delegated.owner_id AND start.id=delegated.main_message_id WHERE delegated.owner_id=$2 AND delegated.session_id=${alias}session_id AND start.bot_id IS NOT DISTINCT FROM $5::uuid AND (delegated.report_main OR delegated.coordinator_id IS NOT NULL)))
      AND (NOT $4 OR ${alias}session_id NOT IN ($1,COALESCE($5::uuid,$1)))`;
   const candidates = await client.query<{ id: string; live: boolean }>(
     `SELECT u.id,u.status<>'waiting' OR NOT ${laterSupersedingTurnSql} AS live FROM turns u
@@ -2369,7 +2369,7 @@ async function loadMessage(messageId: string | null) {
   const message = messageId
     ? (
         await pool.query(
-          `SELECT s.mentions,s.attachments,s.audio_caption,r.audio_caption AS reply_audio_caption,r.id,r.role,COALESCE(s.reply_quote,r.text) AS text,r.attachments AS reply_attachments,r.presentation,r.answer_choices,
+          `SELECT s.mentions,s.attachments,s.audio_caption,r.audio_caption AS reply_audio_caption,r.id,r.role,CASE WHEN r.bot_id IS NOT NULL THEN r.speaker_bot_id END AS peer,COALESCE(s.reply_quote,r.text) AS text,r.attachments AS reply_attachments,r.presentation,r.answer_choices,
            s.role='user' AND NOT EXISTS (
              SELECT 1 FROM messages earlier WHERE earlier.owner_id=s.owner_id AND earlier.thread_id=s.thread_id
                AND earlier.role='user' AND (earlier.created_at,earlier.id)<(s.created_at,s.id)
@@ -2384,6 +2384,7 @@ async function loadMessage(messageId: string | null) {
     ? {
         id: message.id as string,
         role: message.role as string,
+        peer: message.peer,
         text: message.text as string,
         ...(typeof message.reply_audio_caption === 'string'
           ? { audioCaption: message.reply_audio_caption }

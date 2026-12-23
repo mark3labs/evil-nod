@@ -3735,6 +3735,14 @@ test('task handoff shows only the start message unless a steered request needs a
       expected: [],
     },
     {
+      name: 'a peer note leaves the conversation open',
+      note: true,
+      earlyUpdate: false,
+      steer: false,
+      final: 'Here is the requested summary.',
+      expected: ['Here is the requested summary.'],
+    },
+    {
       name: 'chat work after the handoff',
       earlyUpdate: false,
       steer: false,
@@ -3770,7 +3778,11 @@ test('task handoff shows only the start message unless a steered request needs a
                   .execute({ text: acknowledgement, intent: 'update' });
               if ('steerBefore' in scenario && scenario.steerBefore)
                 incoming.push(...((await input.nextMessages?.()) ?? []).map((item) => item.text));
-              if ('forward' in scenario) {
+              if ('note' in scenario)
+                await input.tools
+                  .find((tool) => tool.name === 'task')!
+                  .execute({ action: 'message', botId: randomUUID(), body: 'Sample note' });
+              else if ('forward' in scenario) {
                 input.onEvent({ type: 'message_start' });
                 input.onEvent({
                   type: 'text_delta',
