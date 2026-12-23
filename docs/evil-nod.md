@@ -55,3 +55,32 @@ With Actions enabled and permission to create pull requests, **Evil Nod upstream
 Check the linked Actions run for merge conflicts and whitespace errors. The workflow checks Git objects without executing incoming code. If GitHub refuses to create the branch, use the local sync procedure instead. Run affected project checks locally, since token-created PRs may not trigger CI. Resolve conflicts on a local sync branch, not by changing the upstream mirror. Use **Create a merge commit** so Git retains the upstream history.
 
 The fork removes the schedules from `ci.yml`, `evals.yml`, `security.yml` and `self-host-bundle.yml` on `evil`. Review those files during sync to avoid enabling upstream jobs unintentionally.
+
+## Run with Docker Compose
+
+Once the four GHCR packages are public, use the [pull-only Compose file](../deployment/evil/compose.yaml) on a Linux AMD64 or ARM64 host with Docker Engine 25 or later, Compose v2 and OpenSSL. No checkout or local build is needed. In a new directory, download the files and review the setup script before running it:
+
+```sh
+base=https://raw.githubusercontent.com/mark3labs/evil-nod/evil/deployment
+curl -fsSLo compose.yaml "$base/evil/compose.yaml"
+curl -fsSLo setup.sh "$base/self-host/setup.sh"
+curl -fsSLo .env.example "$base/self-host/.env.example"
+```
+
+```sh
+sh setup.sh
+docker compose pull
+docker compose up -d --no-build --wait
+```
+
+Use the commands above instead of the source build suggested by `setup.sh`. Open `http://localhost:4310` and sign in with `NOD_AUTH_TOKEN` from `.env`. Keep `.env` private and backed up. Losing the vault key can make stored credentials unreadable.
+
+For Dokploy, import the Compose file, supply the generated `.env` securely and use the existing HTTPS proxy for `server` on port 4310. Set `NOD_PUBLIC_URL` to the external HTTPS origin. Give only the proxy and server a shared ingress network. Never expose the runtime proxy. This variant omits the bundled Caddy profile.
+
+For upgrades, back up the data and keep the same project name, volume names and secrets. Set `NOD_IMAGE_TAG` in `.env` to the full published Git commit for a repeatable deployment, or leave it unset for `latest`. Use the matching Compose file and repeat the pull and up commands. Compare volume mappings and network settings before migrating an existing custom stack.
+
+### Publish images
+
+Run **Evil Nod images** on `evil` in GitHub Actions. By default it builds and tests without publishing. Select **Publish** to push the server, browser, workspace and runtime packages to `ghcr.io/mark3labs/evil-nod-<service>`. Each native runner pushes its architecture tag after its stack passes. Only after both pass does the workflow publish multi-platform commit and `latest` tags. After the first publication, make all four packages public in GitHub Packages and verify an anonymous pull.
+
+After an upstream Compose change, run `node scripts/evil/compose.mjs` with the repository dependencies installed and review the generated diff. The runtime image packages the restricted Docker proxy so users don't need a host copy of the script.
