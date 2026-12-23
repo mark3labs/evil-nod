@@ -1,3 +1,4 @@
+import { EvilIcon } from '../evil/icon';
 import {
   Suspense,
   createContext,
@@ -488,6 +489,10 @@ export function BotNav({
           <Settings size={16} aria-hidden="true" />
           <span>Settings</span>
         </button>
+        <a className="bot-foot-item" href="/evil-settings" onClick={link('/evil-settings')}>
+          <EvilIcon />
+          <span>Evil Settings</span>
+        </a>
         {desktopSettingsAvailable() && (
           <Suspense fallback={null}>
             <DesktopUpdateButton rail={rail} />

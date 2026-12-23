@@ -1,6 +1,7 @@
 variable "PREFIX" {}
 variable "NOD_IMAGE_TAG" {}
 variable "ARCH" {}
+variable "EVIL_VERSION" { default = "" }
 
 target "images" {
   matrix = {
@@ -15,6 +16,7 @@ target "images" {
     runtime = "deployment/evil/Dockerfile.runtime"
   }, service, "")
   tags = ["${PREFIX}-${service}:${NOD_IMAGE_TAG}"]
+  args = service == "server" ? { VITE_EVIL_BUILD = EVIL_VERSION != "" ? EVIL_VERSION : substr(NOD_IMAGE_TAG, 0, 12) } : {}
   labels = {
     "org.opencontainers.image.source" = "https://github.com/mark3labs/evil-nod"
     "org.opencontainers.image.revision" = NOD_IMAGE_TAG

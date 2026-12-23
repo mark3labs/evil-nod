@@ -59,6 +59,7 @@ const BrowserWindow = lazy(() =>
 );
 const Privacy = lazy(() => import('./pages/privacy').then((m) => ({ default: m.Privacy })));
 const Onboarding = lazy(() => import('./pages/onboarding/entry'));
+const EvilSettings = lazy(() => import('./evil/settings'));
 const AccountSettings = lazy(() => import('./pages/settings'));
 const SurveyCard = lazy(() =>
   import('./components/survey-card').then((m) => ({ default: m.SurveyCard })),
@@ -164,11 +165,12 @@ function AuthenticatedApp({
     openFeedback();
     onFeedbackHandled();
   }, [feedbackRequest, onFeedbackHandled]);
-  const settingsOpen = isSettingsPage(path);
-  const [settingsMounted, setSettingsMounted] = useState(settingsOpen);
+  const evilOpen = path === '/evil-settings';
+  const settingsOpen = evilOpen || isSettingsPage(path);
+  const [settingsMounted, setSettingsMounted] = useState(settingsOpen && !evilOpen);
   useEffect(() => {
-    if (settingsOpen) setSettingsMounted(true);
-  }, [settingsOpen]);
+    if (settingsOpen && !evilOpen) setSettingsMounted(true);
+  }, [settingsOpen, evilOpen]);
   const settingsReturn = useRef<{ path: string; trigger: HTMLElement | null }>({
     path: settingsOpen || path === '/memory' ? '/' : path,
     trigger: null,
@@ -204,9 +206,27 @@ function AuthenticatedApp({
     settingsSections.find((section) => section.path === path)?.label ?? 'General';
   const settingsPath = (tab: AccountTab) =>
     settingsSections.find((section) => section.label === tab)?.path ?? '/settings';
+  const closeSettings = () => {
+    const previous = settingsReturn.current;
+    navigate(previous.path);
+    window.requestAnimationFrame(() => {
+      if (window.location.pathname !== previous.path) return;
+      if (previous.trigger?.isConnected && !previous.trigger.closest('[hidden], [inert]')) {
+        previous.trigger.focus({ preventScroll: true });
+        if (document.activeElement === previous.trigger) return;
+      }
+      const composer =
+        previous.path === '/'
+          ? document.querySelector<HTMLElement>('.composer-editor[contenteditable="true"]')
+          : null;
+      (composer ?? document.getElementById('workspace'))?.focus({
+        preventScroll: true,
+      });
+    });
+  };
   const openSettings = (tab: AccountTab, trigger?: HTMLElement) => {
     const current = window.location.pathname;
-    if (!isSettingsPage(current) && current !== '/memory')
+    if (!isSettingsPage(current) && current !== '/evil-settings' && current !== '/memory')
       settingsReturn.current = {
         path: current,
         trigger:
@@ -398,52 +418,34 @@ function AuthenticatedApp({
             onFocusMessageHandled={() => setBrowserNotificationTarget(undefined)}
             onReturnToMemory={memorySource ? () => openSettings('Memory') : undefined}
             settings={
-              (settingsMounted || settingsOpen) && (
-                <AccountSettings
-                  account={account}
-                  open={settingsOpen}
-                  initialTab={settingsTab}
-                  openRequest={settingsRequest}
-                  onSection={openSettings}
-                  onOpenSource={(messageId, botId) => {
-                    setMemorySource(true);
-                    window.dispatchEvent(
-                      new CustomEvent('nod:focus-message', {
-                        detail: { messageId, source: 'memory', ...(botId ? { botId } : {}) },
-                      }),
-                    );
-                  }}
-                  onOpenChange={(open) => {
-                    if (!open) {
-                      const previous = settingsReturn.current;
-                      navigate(previous.path);
-                      window.requestAnimationFrame(() => {
-                        if (window.location.pathname !== previous.path) return;
-                        if (
-                          previous.trigger?.isConnected &&
-                          !previous.trigger.closest('[hidden], [inert]')
-                        ) {
-                          previous.trigger.focus({ preventScroll: true });
-                          if (document.activeElement === previous.trigger) return;
-                        }
-                        const composer =
-                          previous.path === '/'
-                            ? document.querySelector<HTMLElement>(
-                                '.composer-editor[contenteditable="true"]',
-                              )
-                            : null;
-                        (composer ?? document.getElementById('workspace'))?.focus({
-                          preventScroll: true,
-                        });
-                      });
+              evilOpen ? (
+                <EvilSettings onClose={closeSettings} />
+              ) : (
+                (settingsMounted || settingsOpen) && (
+                  <AccountSettings
+                    account={account}
+                    open={settingsOpen}
+                    initialTab={settingsTab}
+                    openRequest={settingsRequest}
+                    onSection={openSettings}
+                    onOpenSource={(messageId, botId) => {
+                      setMemorySource(true);
+                      window.dispatchEvent(
+                        new CustomEvent('nod:focus-message', {
+                          detail: { messageId, source: 'memory', ...(botId ? { botId } : {}) },
+                        }),
+                      );
+                    }}
+                    onOpenChange={(open) => {
+                      if (!open) closeSettings();
+                    }}
+                    onReplayOnboarding={
+                      import.meta.env?.DEV === true && !desktopSettingsAvailable()
+                        ? () => navigate('/onboarding?replay=1')
+                        : undefined
                     }
-                  }}
-                  onReplayOnboarding={
-                    import.meta.env?.DEV === true && !desktopSettingsAvailable()
-                      ? () => navigate('/onboarding?replay=1')
-                      : undefined
-                  }
-                />
+                  />
+                )
               )
             }
             onFeedback={openFeedback}

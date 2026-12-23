@@ -76,6 +76,7 @@ jobs:
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e
         env:
           ARCH: ${{ matrix.arch }}
+          EVIL_VERSION: ${{ needs.prepare.outputs.version }}
         with:
           source: .
           files: deployment/evil/docker-bake.hcl

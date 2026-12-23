@@ -2,6 +2,10 @@
 
 Develop Evil Nod on `evil`. Keep `main` identical to `n8n-io/nod`'s `main`: fast-forward it from `upstream/main` only. Never commit fork changes there.
 
+## Evil Settings
+
+Select **Evil Settings** below **Settings** in the sidebar, or open `/evil-settings`. **General** shows the fork build and links to the source and release notes. Published images show the release version or a short commit ID. A build without version metadata shows **Local build**. Close the dialog to return to your previous workspace.
+
 ## Set up a fresh clone
 
 With `origin` pointing to `mark3labs/evil-nod`, run these commands once per clone. Git keeps the extra remote, default push destination and conflict resolution history local.
