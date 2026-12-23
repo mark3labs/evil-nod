@@ -7161,6 +7161,8 @@ test(
                 await assert.rejects(context.task!(start));
               } else if (context.bot?.id === to) {
                 await assert.rejects(context.task!({ ...note, botId: from }));
+                if (context.prompt === 'Check reverse note')
+                  await context.reply('Use the sample budget?');
               } else {
                 await context.task!(note);
                 if (context.prompt === 'Send note and prepare report') await context.task!(start);
@@ -7188,6 +7190,21 @@ test(
             assert.equal(first.length, 1);
             assert.equal(first[0]!.taskId, null);
             assert.equal(first[0]!.group, noteSource.messageId);
+            const bare = await submit('Yes', to);
+            const evidence = await (
+              await import('../src/server/owner-instructions.ts')
+            ).recentOwnerWords(
+              db.pool,
+              ownerId,
+              bare.threadId,
+              [bare.messageId],
+              null,
+              bare.turnId,
+            );
+            assert.equal(
+              evidence.words.userMessages.find((m) => m.id === bare.messageId)?.replyTo,
+              'Use the sample budget?',
+            );
             const replied = await thread.submitUserMessage(
               'Check peer reply',
               [],
