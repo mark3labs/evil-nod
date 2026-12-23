@@ -89,7 +89,7 @@ const request = (token, options = {}) =>
     signal: AbortSignal.timeout(10_000),
     redirect: 'error',
   });
-try {
+async function checkStack() {
   if (bundle) {
     const proxy = await readFile(join(directory, 'docker-proxy.mjs'));
     await writeFile(join(directory, 'docker-proxy.mjs'), 'corrupt bundle');
@@ -461,6 +461,13 @@ try {
       'Standalone bundle backup and fresh-project restore preserve authentication, workspace, server state, and PostgreSQL.',
     );
   }
+}
+try {
+  if (!bundle && process.env.NOD_UPGRADE_FROM) {
+    const { checkUpgrade } = await import('../evil/check-upgrade.mjs');
+    await writeEnvironment(originalToken);
+    await checkUpgrade({ compose, environment, originalToken, origin });
+  } else await checkStack();
 } finally {
   for (const installation of installations) {
     await command([

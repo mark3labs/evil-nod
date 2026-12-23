@@ -40,7 +40,7 @@ The Linux Flatpak bundle does not include the runtime pack; local setup download
 
 Desktop builds include the server source, built web files, production dependencies, required runtime files, and licenses. The server runs TypeScript through `tsx`.
 
-Mac release jobs install optional dependencies for their target CPU and ARM64. Intel jobs use x64 Node through Rosetta on Apple silicon runners. Bun selects its native ARM64 binary there, so both CPU variants must be available during installation. The packaged app still uses its target CPU.
+Mac release jobs use GitHub-hosted runners for the target CPU: `macos-15` for Apple silicon and `macos-15-intel` for Intel.
 
 Builds exclude frontend source, duplicate public files, lockfiles, development package settings, source maps, and type declarations. Dependency tests, examples, build scripts, and unused TypeScript sources are also excluded. Files that a package declares as runtime entry points stay in the bundle. Speech source archives stay with their licenses.
 
@@ -69,7 +69,7 @@ The build workflow saves the original signature bundle before upload. Recovery u
 
 ## Configure the repository once
 
-CI signs Mac builds with n8n's Apple Developer ID and has Apple notarize them, on Blacksmith's Mac runners, so these credentials reach those runners. Create a GitHub environment named `release` with these values. Never commit certificate keys or passwords.
+CI signs Mac builds with n8n's Apple Developer ID and has Apple notarize them, on GitHub-hosted Mac runners, so these credentials reach those runners. Create a GitHub environment named `release` with these values. Never commit certificate keys or passwords.
 
 | Kind     | Name                         | Value                                                                                   |
 | -------- | ---------------------------- | --------------------------------------------------------------------------------------- |
@@ -254,9 +254,9 @@ Release builds run one at a time, and up to 100 runs can wait in the queue. A fa
 
 The publisher retries a GitHub server error (HTTP 5xx) three times, waiting 15, 30 and 60 seconds. When creating the draft fails that way, it looks the draft up by tag before trying again and reuses one GitHub created anyway, instead of creating a second one. If only the final publisher fails, fix the publisher, then run **Recover desktop release** on `main` with the failed run ID within three days, while its artifacts are retained. It requires all platform builds and checks, and CI on their exact source, to have passed. It uses the current publisher with the original signed files and saved release context, plus the release plan for automatic releases. It verifies their source and hashes, then publishes without rebuilding the apps. If repository visibility changed since the build, start a new release build instead. When a build fails and can't be recovered, run **Release desktop** again. A version that was prepared but never published is free to use again, and its unpublished changelog entries are replaced.
 
-The container images, Linux Flatpak, Windows runtime, Mac signing, Mac update checks, and publishing steps run on Blacksmith runners. Both Mac apps build on Apple silicon. The Intel app uses x64 Node under Rosetta. Windows jobs use GitHub's Windows runners because the installer check needs WSL 2.
+The release jobs use GitHub-hosted runners. Linux images build on native AMD64 and ARM64 Ubuntu runners. Windows installer checks need WSL 2.
 
-Docker builds use Blacksmith's disk cache, with a separate cache for each Mac architecture, the Linux x64 runtime, and the Windows runtime. They do not export Docker layers to GitHub's cache service.
+Desktop image builds use `docker/setup-buildx-action`. The Evil Nod fork keeps desktop publishing restricted to the upstream repository.
 
 Update checks run alongside the builds. App jobs can install dependencies and build the source while their runtimes are prepared. Each Mac job waits only for its own images. It then signs its runtime and app. The final job downloads platform artifacts in parallel. It checks all four platform bundles, then uploads their files together. It downloads the installers, Mac ZIPs, Windows runtime, Linux bundle and Linux runtime pack to check their bytes before publication.
 

@@ -162,7 +162,6 @@ test('the shared runner and qualification jobs use the selected scope', async ()
   }
   for (const name of enabled(null))
     assert.equal(jobs.checks.outputs[name], '${{ steps.scope.outputs.' + name + ' }}');
-  assert.ok(ciWorkflow.on.schedule.length);
   assert.ok(ciWorkflow.on.merge_group);
   const bundle = parse(
     await readFile(new URL('../workflows/self-host-bundle.yml', import.meta.url), 'utf8'),

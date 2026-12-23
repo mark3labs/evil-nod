@@ -127,7 +127,7 @@ test('desktop chrome bridge pairs with real native messaging host process end to
     );
 
     const deadline = Date.now() + 3000;
-    while (!bridge.status().connected && Date.now() < deadline) {
+    while (!bridge.status().profileName && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 20));
     }
     assert.equal(bridge.status().connected, true);
@@ -231,7 +231,7 @@ test('desktop chrome bridge pairs with real native messaging host process end to
         }),
       );
       const reconnectDeadline = Date.now() + 3000;
-      while (!restartedBridge.status().connected && Date.now() < reconnectDeadline) {
+      while (!restartedBridge.status().profileName && Date.now() < reconnectDeadline) {
         await new Promise((r) => setTimeout(r, 20));
       }
       assert.equal(restartedBridge.status().connected, true);

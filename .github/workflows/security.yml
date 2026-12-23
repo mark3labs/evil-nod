@@ -30,8 +30,8 @@ jobs:
   codeql:
     name: CodeQL (${{ matrix.language }})
     if: ${{ !github.event.repository.private || vars.NOD_PRIVATE_CODEQL == 'true' }}
-    runs-on: ${{ matrix.language == 'javascript-typescript' && 'blacksmith-16vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       security-events: write
