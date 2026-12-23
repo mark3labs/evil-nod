@@ -1,13 +1,4 @@
-import {
-  createContext,
-  lazy,
-  Suspense,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useCallback, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Task } from '../../shared/contracts';
 import type { Collaboration, CollaborationEvent } from '../../shared/evil/collaboration';
 import { taskHeadline, taskLabels } from '../../shared/task-status';
@@ -15,6 +6,7 @@ import { Participants } from './participants';
 import { api, errorMessage } from '../lib/api';
 import { Button } from '../ui/ui';
 import { CornerUpLeft, ChevronRight } from '../ui/common-icons';
+import { CommunicationCard } from './communication-card';
 import './collaboration.css';
 
 const Thread = lazy(() => import('./collaboration-thread'));
@@ -79,7 +71,6 @@ type ThreadData = ReturnType<typeof useCollaboration> & {
   tasks: Map<string, Task>;
   open(group: string): void;
 };
-const Threads = createContext<ThreadData | null>(null);
 
 export function CollaborationProvider({
   data,
@@ -99,23 +90,26 @@ export function CollaborationProvider({
     [tasks],
   );
   const events = data.groups.get(group);
-  const value = useMemo(() => ({ ...data, tasks: linked, open: setGroup }), [data, linked]);
+  const value = useCallback(
+    (id: string, reply?: () => void) =>
+      communicationCard({ ...data, tasks: linked, open: setGroup }, id, reply),
+    [data, linked],
+  );
   return (
-    <Threads.Provider value={value}>
+    <CommunicationCard.Provider value={value}>
       {children}
       {events && (
         <Suspense fallback={null}>
           <Thread events={events} tasks={linked} error={data.error} close={() => setGroup('')} />
         </Suspense>
       )}
-    </Threads.Provider>
+    </CommunicationCard.Provider>
   );
 }
 
-export function useCommunicationCard(messageId: string, reply?: () => void) {
-  const data = useContext(Threads);
-  const event = data?.messages.get(messageId);
-  if (!event || !data) return null;
+function communicationCard(data: ThreadData, messageId: string, reply?: () => void) {
+  const event = data.messages.get(messageId);
+  if (!event) return null;
   const task = event.taskId ? data.tasks.get(event.taskId) : undefined;
   const count = data.groups.get(event.group)?.length;
   return (

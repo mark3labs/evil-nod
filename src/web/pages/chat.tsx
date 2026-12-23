@@ -1,4 +1,4 @@
-import { useCommunicationCard } from '../evil/collaboration';
+import { useCommunicationCard } from '../evil/communication-card';
 import { Tooltip } from '../ui/tooltip';
 const ResetChat = lazy(() =>
   import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
