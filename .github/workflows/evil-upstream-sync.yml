@@ -1,0 +1,54 @@
+name: Evil Nod upstream sync
+
+on:
+  schedule:
+    - cron: '27 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: evil-upstream-sync
+
+jobs:
+  sync:
+    if: github.repository == 'mark3labs/evil-nod' && github.ref == 'refs/heads/evil'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check incoming changes and request review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          git fetch --no-tags https://github.com/n8n-io/nod.git refs/heads/main
+          tip=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$tip" HEAD; then
+            echo 'Already up to date.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch=sync/auto-${tip:0:12}
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --base evil --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("sync/auto-"))][0].headRefName // empty')
+          if [[ -n "$open" && "$open" != "$branch" ]]; then
+            echo "Review $open before starting another sync." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z "$open" ]]; then
+            if ! git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$tip" --silent
+            elif [[ $(git rev-parse "origin/$branch") != "$tip" ]]; then
+              echo 'Existing branch differs from upstream. Review manually.' >&2
+              exit 1
+            fi
+            gh pr create --repo "$GITHUB_REPOSITORY" --base evil --head "$branch" --draft \
+              --title "chore(evil): sync upstream ${tip:0:12}" \
+              --body "Review n8n-io/nod@$tip and the sync run at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run affected project checks before merging. Use a merge commit, not squash or rebase."
+          fi
+          git merge-tree --write-tree HEAD "$tip"
+          git diff --check HEAD..."$tip"
+          echo "Merge and whitespace checks passed for $tip." >> "$GITHUB_STEP_SUMMARY"

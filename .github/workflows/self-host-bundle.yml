@@ -31,8 +31,6 @@ on:
       - 'src/providers/process.ts'
       - 'src/shared/**'
       - 'src/ports/**'
-  schedule:
-    - cron: '47 4 * * 0'
   workflow_dispatch:
     inputs:
       draft_release:

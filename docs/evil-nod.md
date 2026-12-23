@@ -45,3 +45,13 @@ Run `pnpm evil:patch provider-timeout` from the fork. This fetches upstream and 
 Keep fork-only implementations in separate files within the existing architectural layer. Prefer existing extension points and keep edits to upstream files small. Preserve upstream safety rules and avoid unrelated formatting. Identify general fixes and commit them separately. During a sync, review both sides of conflicts rather than discarding upstream changes.
 
 The maintenance tooling touches two upstream files: `package.json` exposes the commands and `AGENTS.md` points here. Update this inventory when adding integration points.
+
+## GitHub automation
+
+`evil` is the default branch. The mirror ruleset blocks updates, deletion and force pushes to `main` except for administrators. Only fast-forward the remote mirror after checking the upstream commit and reviewing the inherited push workflows on `main`.
+
+With Actions enabled and permission to create pull requests, **Evil Nod upstream sync** checks upstream daily at 07:27 UTC. You can also run it manually on `evil`. It opens one draft PR at a time from `sync/auto-<commit>` directly at the upstream commit. It never advances `main` or merges a PR. Review the existing draft before taking another update.
+
+Check the linked Actions run for merge conflicts and whitespace errors. The workflow checks Git objects without executing incoming code. If GitHub refuses to create the branch, use the local sync procedure instead. Run affected project checks locally, since token-created PRs may not trigger CI. Resolve conflicts on a local sync branch, not by changing the upstream mirror. Use **Create a merge commit** so Git retains the upstream history.
+
+The fork removes the schedules from `ci.yml`, `evals.yml`, `security.yml` and `self-host-bundle.yml` on `evil`. Review those files during sync to avoid enabling upstream jobs unintentionally.
