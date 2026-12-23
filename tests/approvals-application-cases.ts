@@ -4465,6 +4465,13 @@ export const approvalCases = inParts(
             },
           };
           await application.integrations.execute(ownerId, 'SEARCH_TOOLS', { query: action });
+          const refresh = `${url}/refresh`;
+          const unauthorized = await application.app.inject({
+            method: 'POST',
+            url: refresh,
+            headers: { host: headers.host, origin: headers.origin },
+          });
+          assert.equal(unauthorized.statusCode, 401);
           const initial = (await request('GET', url)).json();
           const account = initial.catalog.find((a: { tools: { label: string }[] }) =>
             a.tools.some((t) => t.label === action),
@@ -4477,22 +4484,68 @@ export const approvalCases = inParts(
             tools: { [tool]: 'auto' },
           } as (typeof settings.accounts)[string]);
           let revision = initial.revision;
-          async function save(value = settings) {
-            const response = await application.app.inject({
+          const put = (value = settings) =>
+            application.app.inject({
               method: 'PUT',
               url,
               headers,
               payload: { revision, settings: value },
             });
+          async function save(value = settings) {
+            const response = await put(value);
             assert.equal(response.statusCode, 200, response.body);
             revision = response.json().revision;
           }
+          const latest = async () => (await request('GET', url)).json().history[0];
           try {
-            await save();
+            const empty = defaultPermissions();
+            empty.policy = 'auto';
+            assert.equal((await put(empty)).statusCode, 400);
+            empty.accounts[account.account] = {
+              policy: 'inherit',
+              tools: { ['a'.repeat(64)]: 'inherit' },
+            };
+            assert.equal((await put(empty)).statusCode, 409);
+            for (const result of ['declined', 'completed', 'failed']) {
+              sendReview = () => ({ run: false });
+              const held = await propose(action, { ...args, subject: result }, 'apps');
+              const [manual] = await approvalsFor(held);
+              assert.equal((await latest()).policy, 'Confirmation required');
+              appOutage = result === 'failed';
+              const answer = await request('POST', '/api/messages', {
+                text: result === 'declined' ? 'No' : 'Send',
+                replyToMessageId: manual.confirmation_message_id,
+                clientMessageId: randomUUID(),
+                approvalAnswer: { approvalId: manual.id, approved: result !== 'declined' },
+              });
+              await waitFor(answer.json().turnId, 'succeeded');
+              appOutage = false;
+              const decision = await latest();
+              assert.match(decision.policy, new RegExp(result));
+              assert.equal(decision.tool, tool);
+              assert.equal(decision.account, account.account);
+              assert.equal(decision.context, 'conversation');
+            }
+            sendReview = (schema) => ({
+              run: true,
+              source: Object(schema).properties.source.anyOf[0].enum.findLast((value: string) =>
+                value.startsWith('message:'),
+              ),
+            });
+            await propose(action, { ...args, subject: 'Ordinary' }, 'apps');
+            assert.match((await latest()).policy, /owner message$/);
             sendReview = () => ({ run: true, source: 'rules' });
-            const granted = await propose(action, args, 'apps');
-            assert.equal(writes(), before + 1);
-            assert.equal((await approvalsFor(granted)).length, 0);
+            for (const scope of ['tool', 'app', 'global']) {
+              entry.tools[tool] = scope === 'tool' ? 'auto' : 'inherit';
+              entry.policy = scope === 'app' ? 'auto' : 'inherit';
+              settings.policy = scope === 'global' ? 'auto' : 'standard';
+              await save();
+              const granted = await propose(action, { ...args, subject: scope }, 'apps');
+              assert.equal((await approvalsFor(granted)).length, 0);
+              assert.match((await latest()).policy, new RegExp(`owner rule .*${scope} grant`));
+            }
+            assert.equal(writes(), before + 5);
+            settings.policy = 'standard';
             entry.tools[tool] = 'ask';
             await save();
             const pending = await propose(action, { ...args, subject: 'Ask' }, 'apps');
@@ -4508,15 +4561,27 @@ export const approvalCases = inParts(
             });
             await waitFor(accepted.json().turnId, 'succeeded');
             assert.equal((await approvalsFor(pending))[0].status, 'expired');
+            assert.match((await latest()).policy, /did not run/);
             const text = `Synthetic denied action ${randomUUID()}`;
             plans.set(text, { tool: 'apps', action, args: { ...args, subject: 'Denied' } });
             const blocked = await request('POST', '/api/messages', { text });
             await waitFor(blocked.json().turnId, 'failed|succeeded');
-            assert.equal(writes(), before + 1);
+            assert.equal(writes(), before + 5);
             const { history } = (await request('GET', url)).json();
             assert.equal(history[0].policy, 'Denied');
-            assert.doesNotMatch(JSON.stringify(history), /permission@example|Private synthetic/);
+            assert.doesNotMatch(
+              JSON.stringify(history),
+              /permission@example|Private synthetic|Synthetic provider outage/,
+            );
+            const refreshed = await request('POST', refresh);
+            assert.equal(refreshed.statusCode, 200, refreshed.body);
+            const snapshot = refreshed.json();
+            assert.deepEqual(snapshot.history, history);
+            assert.deepEqual(snapshot.settings, settings);
+            assert.equal(snapshot.revision, revision);
+            assert.ok(Array.isArray(snapshot.catalog) && Array.isArray(snapshot.errors));
           } finally {
+            appOutage = false;
             toolSearch = undefined;
             sendReview = undefined;
             await save(defaultPermissions());

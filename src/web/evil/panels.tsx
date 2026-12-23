@@ -10,6 +10,9 @@ import Select from '../ui/select';
 import { SettingRow } from '../ui/setting-row';
 import { Button, SearchField } from '../ui/ui';
 import {
+  changePolicy,
+  coverage,
+  includeTools,
   contexts,
   effective,
   labels,
@@ -30,7 +33,8 @@ type Editor = {
   edit: (update: (draft: PermissionSettings) => void) => void;
 };
 
-export function Defaults({ settings, edit }: Editor) {
+export function Defaults({ settings, edit, catalog }: Editor & { catalog: Account[] }) {
+  const { total, summary } = coverage(settings, catalog);
   return (
     <>
       <section className="account-region">
@@ -40,14 +44,26 @@ export function Defaults({ settings, edit }: Editor) {
         >
           <Select
             aria-label="Global policy"
-            options={policies}
+            options={
+              total || settings.policy === 'auto'
+                ? policies
+                : policies.filter((p) => p.value !== 'auto')
+            }
             value={settings.policy}
             onValueChange={(value) =>
               edit((draft) => {
-                draft.policy = value;
+                changePolicy(draft, catalog, value);
               })
             }
           />
+        </SettingRow>
+        <SettingRow
+          label={`${total} ${total === 1 ? 'tool' : 'tools'} across ${catalog.length} ${catalog.length === 1 ? 'account' : 'accounts'}`}
+          description={total ? summary : 'Refresh tools before enabling auto-approval.'}
+        >
+          <Button size="sm" variant="secondary" onClick={() => navigate('/evil-settings/apps')}>
+            Manage apps
+          </Button>
         </SettingRow>
       </section>
       <section className="account-region">
@@ -111,15 +127,15 @@ function Accounts({
     const tools = item.tools.filter(
       (t) => (tool === null || t.tool === tool) && (matches(item.label) || matches(t.label)),
     );
-    return tools.length || (tool === null && matches(item.label)) ? [{ ...item, tools }] : [];
+    return tools.length || (tool === null && matches(item.label)) ? [{ item, tools }] : [];
   });
   function update(id: string, value: Override, key?: string) {
     edit((draft) => {
+      if (!key) return changePolicy(draft, catalog, value, id);
       const entry = (draft.accounts[id] ??= { policy: 'inherit', tools: {} });
-      if (key) {
-        if (value === 'inherit' && parent(draft, id).policy !== 'auto') delete entry.tools[key];
-        else entry.tools[key] = value;
-      } else entry.policy = value;
+      if (value === 'inherit' && parent(draft, id).policy !== 'auto') delete entry.tools[key];
+      else entry.tools[key] = value;
+
       if (entry.policy === 'inherit' && !Object.keys(entry.tools).length) delete draft.accounts[id];
     });
   }
@@ -131,14 +147,14 @@ function Accounts({
       <section className="account-region">
         <SearchField
           aria-label="Search accounts and tools"
-          placeholder="Search accounts and tools"
+          placeholder="Search apps and tools"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onClear={() => setQuery('')}
         />
         <SettingRow
           label={enabled.length ? `Applies to: ${enabled.join(', ')}` : 'All contexts use Standard'}
-          description="Tool overrides take priority. Only recently discovered tools and exact HTTP or CLI connection checks are listed. Reopen after tool discovery to refresh."
+          description="Tool overrides take priority. New tools stay outside automatic grants. HTTP and CLI list only exact connection checks."
         >
           {(account !== null || tool !== null) && (
             <Button variant="secondary" onClick={() => navigate('/evil-settings/apps')}>
@@ -156,33 +172,94 @@ function Accounts({
               : 'No accounts available.'}
         </p>
       )}
-      {visible.map(({ account: id, label, tools }) => {
+      {visible.map(({ item, tools }) => {
+        const { account: id, label } = item;
+        const { missing, total, summary } = coverage(settings, [item]);
         const entry = settings.accounts[id];
         const base = parent(settings, id);
         return (
           <section className="account-region" key={id}>
-            <h3>{label}</h3>
+            <h3 className="evil-account-label">{label}</h3>
+            <p className="field-hint" role="status">
+              {total
+                ? `${total} ${total === 1 ? 'tool' : 'tools'} · ${summary}`
+                : 'No tools listed. Refresh tools to check this account before granting automatic access.'}
+            </p>
             <SettingRow
               label="Account policy"
-              description={`${labels[base.policy]} · ${base.source}`}
+              description={
+                base.policy === 'auto' && !total
+                  ? 'No tools available to verify. Refresh before reviewing access.'
+                  : `${labels[base.policy]} · ${base.source}`
+              }
             >
               <Select
                 aria-label={`${label} account policy`}
-                options={overrides}
+                options={
+                  total || entry?.policy === 'auto'
+                    ? overrides
+                    : overrides.filter((o) => o.value !== 'auto')
+                }
                 value={entry?.policy ?? 'inherit'}
                 onValueChange={(value) => update(id, value)}
               />
             </SettingRow>
-            {entry && Object.keys(entry.tools).length > 0 && (
+            {missing > 0 && (
               <SettingRow
-                label="Tool overrides"
-                description="Remove overrides for this account, including unavailable tools."
+                label={`${missing} ${missing === 1 ? 'tool is' : 'tools are'} not included`}
+                description="These tools use Standard. Include all unassigned tools on this account, even those hidden by search. Explicit overrides stay unchanged."
               >
                 <Button
+                  size="sm"
                   variant="secondary"
+                  onClick={() => edit((draft) => includeTools(draft, item))}
+                >
+                  Include all current tools
+                </Button>
+              </SettingRow>
+            )}
+            {total > 0 && (
+              <details
+                className="evil-tools"
+                open={!!query || !!tool || catalog.length === 1 || undefined}
+              >
+                <summary>
+                  {tools.length === total
+                    ? 'Individual tools'
+                    : `Showing ${tools.length} of ${total} tools`}
+                </summary>
+                {tools.map((t) => {
+                  const value = entry?.tools[t.tool];
+                  const excluded = !value && base.policy === 'auto';
+                  return (
+                    <SettingRow
+                      key={t.tool}
+                      label={t.label}
+                      description={effective(settings, id, t.tool)}
+                    >
+                      <Select
+                        aria-label={`${label} · ${t.label}`}
+                        placeholder="Not included"
+                        options={overrides}
+                        value={excluded ? '' : (value ?? 'inherit')}
+                        onValueChange={(policy) => update(id, policy, t.tool)}
+                      />
+                    </SettingRow>
+                  );
+                })}
+              </details>
+            )}
+            {entry && Object.keys(entry.tools).length > 0 && (
+              <SettingRow
+                label="Reset tools"
+                description="Remove all tool overrides and automatic inclusions for this account."
+              >
+                <Button
+                  size="sm"
+                  variant="ghost"
                   onClick={() =>
                     edit((draft) => {
-                      if (draft.accounts[id]) draft.accounts[id].tools = {};
+                      draft.accounts[id].tools = {};
                     })
                   }
                 >
@@ -190,25 +267,6 @@ function Accounts({
                 </Button>
               </SettingRow>
             )}
-            {tools.map((t) => {
-              const value = entry?.tools[t.tool];
-              const excluded = !value && base.policy === 'auto';
-              return (
-                <SettingRow
-                  key={t.tool}
-                  label={t.label}
-                  description={effective(settings, id, t.tool)}
-                >
-                  <Select
-                    aria-label={`${label} · ${t.label}`}
-                    placeholder="Not included"
-                    options={overrides}
-                    value={excluded ? '' : (value ?? 'inherit')}
-                    onValueChange={(policy) => update(id, policy, t.tool)}
-                  />
-                </SettingRow>
-              );
-            })}
           </section>
         );
       })}
@@ -219,6 +277,9 @@ function Accounts({
 export function History({ catalog, history }: Permissions) {
   return (
     <section className="account-region">
+      <p className="field-hint">
+        Last 100 app decisions. An allowed action can still fail before it completes.
+      </p>
       {!history.length && <p role="status">No permission decisions yet.</p>}
       {history.map((event, index) => {
         const account = catalog.find((item) => item.account === event.account);
@@ -226,8 +287,14 @@ export function History({ catalog, history }: Permissions) {
         return (
           <SettingRow
             key={index}
-            label={`${account?.label ?? 'Unavailable account'} · ${tool?.label ?? 'Unavailable tool'}`}
-            description={`${new Date(event.at).toLocaleString()} · ${event.context} · ${event.policy} (${event.source})`}
+            label={event.policy}
+            description={
+              <>
+                {account?.label ?? 'Unavailable account'} · {tool?.label ?? 'Unlisted tool'}
+                <br />
+                {new Date(event.at).toLocaleString()} · {event.context} · {event.source}
+              </>
+            }
           >
             {tool && (
               <Button

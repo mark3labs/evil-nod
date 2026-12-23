@@ -40,7 +40,9 @@ export async function permissionReview(
   const { account, tool, binding, connectionId } = selected;
   const decision = resolvePermission(settings, context, { account, tool });
   const policy = !target && decision.policy === 'auto' ? 'standard' : decision.policy;
+  const scope = { account, tool, context, source: decision.source } as const;
   return {
+    scope,
     account,
     tool,
     connectionId,
@@ -51,13 +53,7 @@ export async function permissionReview(
     revision,
     known: !!target,
     async record(client: PoolClient, outcome: string) {
-      await store.record(client, {
-        account,
-        tool,
-        context,
-        source: decision.source,
-        policy: outcome,
-      });
+      await store.record(client, { ...scope, policy: outcome });
     },
     async validate(client: PoolClient) {
       await store.validate(client, revision);

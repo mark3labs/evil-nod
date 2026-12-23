@@ -10,7 +10,7 @@ Select **Evil Settings** below **Settings** in the sidebar, or open `/evil-setti
 
 Use **Evil Settings → Permissions** for defaults, **Apps** for account and tool overrides and **History** to review recent policy decisions. See [App permissions](src/content/docs/trust/approvals.mdx#evil-nod-app-permissions). The owner-authenticated `/api/evil/permissions` endpoint stores preferences. Trust evaluates a matching auto-approval as an owner rule, not a bypass.
 
-`GET` returns the settings and their revision. `PUT` replaces the settings using that revision (`null` for the first save). A stale save returns HTTP 409. Reload before editing again. Saving the default settings resets overrides without making old revisions valid again.
+`GET` returns the settings, revision, cached catalog and recent decisions. `POST /api/evil/permissions/refresh` requests updated tool definitions without granting access. `PUT` replaces the settings using that revision (`null` for the first save). A stale save returns HTTP 409. Reload before editing again. Saving the default settings resets overrides without making old revisions valid again.
 
 The resolver checks the execution context, then the tool, account and global policy. An inherited auto-approval applies only to tools explicitly included for that account binding and tool definition. A new tool or changed binding does not inherit that grant. Scheduled and background work default to standard behavior.
 

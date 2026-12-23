@@ -4,6 +4,7 @@ export type Account = { account: string; label: string; tools: { tool: string; l
 export type Snapshot = { settings: PermissionSettings; revision: string | null };
 export type Permissions = Snapshot & {
   catalog: Account[];
+  errors?: string[];
   history: {
     at: string;
     account: string;
@@ -35,27 +36,69 @@ export function parent(settings: PermissionSettings, id: string) {
     : { policy: settings.policy, source: 'global' };
 }
 
-export function effective(settings: PermissionSettings, id: string, tool: string) {
+function resolve(settings: PermissionSettings, id: string, tool: string) {
   const value = settings.accounts[id]?.tools[tool];
-  if (value && value !== 'inherit') return `${labels[value]} · tool`;
+  if (value && value !== 'inherit') return { policy: value, source: 'tool' };
   const base = parent(settings, id);
-  if (base.policy === 'auto' && !value) return 'Standard · not included in auto-approval';
-  return `${labels[base.policy]} · ${base.source}`;
+  if (base.policy === 'auto' && !value)
+    return { policy: 'standard', source: 'not included in auto-approval' } as const;
+  return base;
 }
 
-export function prepare(saved: PermissionSettings, draft: PermissionSettings, catalog: Account[]) {
-  const settings = structuredClone(draft);
+export function effective(settings: PermissionSettings, id: string, tool: string) {
+  const { policy, source } = resolve(settings, id, tool);
+  return `${labels[policy]} · ${source}`;
+}
+
+export function coverage(settings: PermissionSettings, catalog: Account[]) {
+  const counts = { auto: 0, standard: 0, ask: 0, deny: 0 };
+  let missing = 0,
+    total = 0;
   for (const { account, tools } of catalog) {
-    const previous = parent(saved, account);
-    const next = parent(settings, account);
-    if (next.policy !== 'auto' || (previous.policy === 'auto' && previous.source === next.source))
-      continue;
     for (const { tool } of tools) {
-      const entry = (settings.accounts[account] ??= { policy: 'inherit', tools: {} });
-      entry.tools[tool] ??= 'inherit';
+      const result = resolve(settings, account, tool);
+      counts[result.policy]++;
+      if (result.source === 'not included in auto-approval') missing++;
+      total++;
     }
   }
-  return settings;
+  const summary = [
+    `${counts.auto} auto-approved`,
+    `${counts.standard} standard`,
+    ...(counts.ask ? [`${counts.ask} always ask`] : []),
+    ...(counts.deny ? [`${counts.deny} denied`] : []),
+  ].join(' · ');
+  return { total, missing, summary };
+}
+
+export function includeTools(settings: PermissionSettings, { account, tools }: Account) {
+  if (!tools.length || parent(settings, account).policy !== 'auto') return;
+  const entry = (settings.accounts[account] ??= { policy: 'inherit', tools: {} });
+  for (const { tool } of tools) entry.tools[tool] ??= 'inherit';
+}
+
+export function changePolicy(
+  settings: PermissionSettings,
+  catalog: Account[],
+  value: Override,
+  id?: string,
+) {
+  if (id) {
+    const entry = (settings.accounts[id] ??= { policy: 'inherit', tools: {} });
+    entry.policy = value;
+    if (value === 'inherit' && !Object.keys(entry.tools).length) delete settings.accounts[id];
+  } else if (value !== 'inherit') settings.policy = value;
+  for (const item of catalog) {
+    const entry = settings.accounts[item.account];
+    if (id ? item.account !== id : entry && entry.policy !== 'inherit') continue;
+    if (value === 'auto') includeTools(settings, item);
+    if (entry && parent(settings, item.account).policy !== 'auto') {
+      for (const [key, policy] of Object.entries(entry.tools))
+        if (policy === 'inherit') delete entry.tools[key];
+      if (entry.policy === 'inherit' && !Object.keys(entry.tools).length)
+        delete settings.accounts[item.account];
+    }
+  }
 }
 
 export function changes(saved: PermissionSettings, next: PermissionSettings, catalog: Account[]) {
@@ -84,10 +127,12 @@ export function changes(saved: PermissionSettings, next: PermissionSettings, cat
       const label =
         account?.tools.find((t) => t.tool === tool)?.label ??
         `Unavailable tool ${tool.slice(0, 8)}`;
-      const describe = (settings: PermissionSettings) =>
-        settings.accounts[id]?.tools[tool] === 'inherit'
+      const describe = (settings: PermissionSettings) => {
+        const explicit = settings.accounts[id]?.tools[tool];
+        return explicit === 'inherit'
           ? `Inherit: ${effective(settings, id, tool)}`
           : effective(settings, id, tool);
+      };
       const a = before?.tools[tool],
         b = after?.tools[tool];
       if (a !== b || a === 'inherit') add(`${name} · ${label}`, describe(saved), describe(next));

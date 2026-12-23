@@ -335,17 +335,15 @@ export function createTrust(options: {
     );
     const basis = evaluated.basis;
     const verdict = (answer as { run?: unknown } | undefined)?.run;
-    if (permission && permission.policy !== 'standard') {
+    if (permission && !basis) {
       await withTurnLock(turn.turnId, (client) =>
         permission.record(
           client,
-          basis
-            ? 'Allowed by review'
-            : failure
-              ? 'Review failed'
-              : verdict === false
-                ? 'Confirmation required'
-                : 'Review inconclusive',
+          failure
+            ? 'Review failed'
+            : verdict === false
+              ? 'Confirmation required'
+              : 'Review inconclusive',
         ),
       );
     }
@@ -391,6 +389,22 @@ export function createTrust(options: {
         readSourceCache.set(readSourceKey, basis);
       }
       await withTurnLock(turn.turnId, async (client) => {
+        if (permission) {
+          const authority = {
+            read: 'read',
+            message: 'owner message',
+            rule: 'owner rule',
+            standing: 'standing instruction',
+            schedule: 'schedule instruction',
+            scheduleApproval: 'schedule approval',
+            approved: 'confirmation',
+          }[basis.kind];
+          const scope = permission.source === 'account' ? 'app' : permission.source;
+          await permission.record(
+            client,
+            `Allowed by review: ${authority}${grant ? ` (with ${scope} grant)` : ''}`,
+          );
+        }
         if (basis.kind !== 'read')
           await client.query(
             'UPDATE turns SET outside_action_at=COALESCE(outside_action_at,now()) WHERE id=$1 AND owner_id=$2',

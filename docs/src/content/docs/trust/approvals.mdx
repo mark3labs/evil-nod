@@ -15,11 +15,15 @@ Under **Apps**, search for a connected account or tool. A tool setting takes pri
 
 **Auto-approve** adds a standing owner rule for the selected account and listed tools. Trust still reviews the exact action, arguments and restrictions. It may ask you or refuse the action. This does not grant browser, computer, local file, payment, Vault or settings permissions. An app tool can still send or delete data, so review the tools before confirming a grant.
 
-The list uses recent app and MCP tool definitions. Reopen settings after discovery to refresh it. HTTP and CLI connections list only their exact configured connection checks. Other requests do not inherit automatic grants. A new tool, a changed definition or a different account needs a new grant. If a definition is unavailable, the individual override cannot apply. Use account-level Deny to block all operations for that account.
+Select **Refresh tools** to request current tool lists from connected services. This contacts providers but does not run an app action or change permissions. Check the counts under each account before saving. If a service cannot list its tools, check the error and refresh again. An account with no listed tools cannot receive a new automatic grant.
+
+If you already selected Auto-approve but the count is zero, refresh the list and choose **Include all current tools** on the account. This includes unassigned tools across the whole account, even those hidden by search. It preserves explicit overrides, including Deny. Review the changes, then confirm. Refreshing alone never extends an existing grant.
+
+HTTP and CLI connections list only their exact configured connection checks. Other requests do not inherit automatic grants. A new tool, a changed definition or a different account needs a new grant. If a definition is unavailable, the individual override cannot apply. Use account-level Deny to block all operations for that account.
 
 Select **Save changes** and review the scope before confirming. **Manage permissions for this action** opens settings from eligible confirmation cards. Saving changes invalidates pending app confirmations rather than running them. Ask again for the action you want. **Reset all** restores defaults after saving.
 
-**History** shows the last 100 nonstandard app policy decisions, not proof of execution. It stores no arguments or message content. Account and tool labels may be unavailable after a disconnect or when a catalog expires.
+**History** shows the last 100 app decisions, including the source of permission, requests for confirmation, declines and confirmed outcomes. An allowed review is not proof of execution. Select **Refresh history** to see new decisions. It stores no arguments or message content. Account and tool labels may be unavailable after a disconnect or when a catalog expires.
 
 ## Your request covers its steps
 

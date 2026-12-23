@@ -9114,6 +9114,33 @@ describe('persisted setting analytics privacy', { skip: !process.env.TEST_DATABA
     return { database, captured, analytics, owner, changes };
   }
 
+  test('permission edits freeze the reviewed tool set and bulk inclusion preserves restrictions', async () => {
+    const { defaultPermissions } = await import('../src/shared/evil/permissions.ts');
+    const { changePolicy, includeTools, coverage } = await import('../src/web/evil/permissions.ts');
+    const { resolvePermission, permissionTarget } =
+      await import('../src/server/evil/permissions.ts');
+    const target = (action: string) => permissionTarget('one', 'bound', action, 'v1');
+    const { account } = target('write');
+    const catalog = {
+      account,
+      label: 'Synthetic',
+      tools: ['write', 'delete'].map((label) => ({ label, tool: target(label).tool })),
+    };
+    const settings = defaultPermissions();
+    settings.accounts[account] = { policy: 'inherit', tools: { [target('delete').tool]: 'deny' } };
+    changePolicy(settings, [catalog], 'auto', account);
+    catalog.tools.push({ label: 'new', tool: target('new').tool });
+    const policy = (action: string) =>
+      resolvePermission(settings, 'conversation', target(action)).policy;
+    assert.equal(policy('write'), 'auto');
+    assert.equal(policy('new'), 'standard');
+    assert.equal(coverage(settings, [catalog]).missing, 1);
+    includeTools(settings, catalog);
+    assert.equal(policy('new'), 'auto');
+    assert.equal(policy('delete'), 'deny');
+    assert.equal(resolvePermission(settings, 'schedule', target('write')).policy, 'standard');
+  });
+
   test('app permissions isolate owners, reject stale writes and never expand grants to new tools', async (t) => {
     const { registerPermissions, permissionTarget, resolvePermission, createPermissionStore } =
       await import('../src/server/evil/permissions.ts');

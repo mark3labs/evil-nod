@@ -1,0 +1,54 @@
+.evil-account-label,
+.evil-changes dt {
+  overflow-wrap: anywhere;
+}
+.evil-tools {
+  border-top: 1px solid var(--color-border-secondary);
+}
+.evil-tools summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.evil-tools[open] summary {
+  border-bottom: 1px solid var(--color-border-secondary);
+}
+.evil-refresh {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.evil-refresh > span {
+  flex: 1 1 220px;
+}
+.evil-refresh svg {
+  margin-right: 6px;
+}
+.evil-dialog .select-trigger {
+  min-width: 154px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 24px;
+  background: var(--color-bg-sidebar);
+  font-size: 14px;
+}
+@media (max-width: 560px) {
+  .evil-dialog .settings-nav-item svg {
+    display: none;
+  }
+  .evil-dialog .settings-nav-item {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+  .evil-dialog .select-trigger {
+    width: 100%;
+  }
+}

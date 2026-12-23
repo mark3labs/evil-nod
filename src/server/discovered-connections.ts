@@ -1214,12 +1214,13 @@ export async function createDiscoveredConnections(
     row: AccountRow,
     path: Extract<AccessPath, { kind: 'mcp' }>,
     signal?: AbortSignal,
-    allowStale = false,
+    mode: 'current' | 'stale' | 'refresh' = 'current',
   ): Promise<DiscoveredCatalog> {
     signal?.throwIfAborted();
     const key = JSON.stringify([row.id, row.account_id, path]);
     const cached = catalogs.get(key);
-    if (cached && Date.now() - cached.at < catalogMs)
+    const allowStale = mode === 'stale';
+    if (cached && (!cached.current || (mode !== 'refresh' && Date.now() - cached.at < catalogMs)))
       return allowStale && cached.ready ? cached.ready : cached.value;
     const value = (async () => {
       await assertBinding(row);
@@ -1601,11 +1602,34 @@ export async function createDiscoveredConnections(
     );
     return { accounts };
   }
-  async function permissionAccounts(connectionId?: string) {
+  async function permissionRows(connectionId?: string) {
     const { rows } = await pool.query<AccountRow>(
       'SELECT * FROM discovered_connections WHERE owner_id=$1 AND NOT reconnect_required AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at',
       [owner, connectionId ?? null],
     );
+    return rows;
+  }
+  async function refreshPermissionTools(signal: AbortSignal, failed: (error: unknown) => void) {
+    for (const row of await permissionRows()) {
+      for (const path of row.paths) {
+        if (path.kind !== 'mcp') continue;
+        signal.throwIfAborted();
+        await catalog(
+          row,
+          path,
+          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          'refresh',
+        ).catch(failed);
+      }
+    }
+  }
+  async function permissionAccounts(connectionId?: string, pathId?: string) {
+    const rows = await permissionRows(connectionId);
+    const row = rows[0];
+    if (connectionId && pathId && row) {
+      const path = row.paths.find((item) => item.id === pathId);
+      if (path?.kind === 'mcp') await catalog(row, path, AbortSignal.timeout(15_000));
+    }
     return rows.map((row) => ({
       connectionId: row.id,
       binding: JSON.stringify([row.account_id, row.paths]),
@@ -1622,18 +1646,13 @@ export async function createDiscoveredConnections(
   }
 
   async function servers(): Promise<ConnectedMcpServer[]> {
-    const rows = (
-      await pool.query<AccountRow>(
-        'SELECT * FROM discovered_connections WHERE owner_id=$1 AND NOT reconnect_required ORDER BY created_at',
-        [owner],
-      )
-    ).rows;
+    const rows = await permissionRows();
     const loaded = await Promise.all(
       rows.flatMap((row) =>
         row.paths.flatMap((path) =>
           path.kind === 'mcp'
             ? [
-                catalog(row, path, AbortSignal.timeout(20_000), true).then(
+                catalog(row, path, AbortSignal.timeout(20_000), 'stale').then(
                   ({ tools, instructions }): ConnectedMcpServer => ({
                     connectionId: row.id,
                     pathId: path.id,
@@ -2051,6 +2070,7 @@ export async function createDiscoveredConnections(
   return {
     apps,
     permissionAccounts,
+    refreshPermissionTools,
     binding,
     approvalDetails,
     analyticsConnections,

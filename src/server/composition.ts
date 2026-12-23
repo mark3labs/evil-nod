@@ -3502,6 +3502,7 @@ async function initializeApplication(
             ...(await confirmationSession.prepareConfirmation()),
             ...(permission
               ? {
+                  permissionScope: permission.scope,
                   permissionRevision: permission.revision,
                   permissionAccount: permission.account,
                   ...(permission.known

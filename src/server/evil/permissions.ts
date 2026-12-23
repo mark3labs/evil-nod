@@ -28,8 +28,12 @@ export function resolvePermission(
   context: PermissionContext,
   target: ReturnType<typeof permissionTarget>,
 ) {
-  const standard = { policy: 'standard', source: 'default' } as const;
-  if (!settings.contexts[context]) return standard;
+  return settings.contexts[context] ? toolPermission(settings, target) : standard;
+}
+
+const standard = { policy: 'standard', source: 'default' } as const;
+
+function toolPermission(settings: PermissionSettings, target: ReturnType<typeof permissionTarget>) {
   const account = settings.accounts[target.account];
   const tool = account?.tools[target.tool];
   if (tool && tool !== 'inherit') return { policy: tool, source: 'tool' } as const;
@@ -37,6 +41,54 @@ export function resolvePermission(
   const policy = account && account.policy !== 'inherit' ? account.policy : settings.policy;
   if (policy === 'auto' && tool !== 'inherit') return standard;
   return { policy, source } as const;
+}
+
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+export const permissionScope = z.strictObject({
+  account: hash,
+  tool: hash,
+  context: permissionSettings.shape.contexts.keyof(),
+  source: z.enum(['default', 'global', 'account', 'tool']),
+});
+
+type Catalog = ReturnType<typeof createPermissionCatalog>;
+
+async function validateGrants(
+  catalog: Catalog,
+  previous: PermissionSettings,
+  next: PermissionSettings,
+) {
+  const expanded = (Object.keys(next.contexts) as PermissionContext[]).some(
+    (key) => next.contexts[key] && !previous.contexts[key],
+  );
+  const added: ReturnType<typeof permissionTarget>[] = [];
+  let global = false;
+  for (const [account, entry] of Object.entries(next.accounts)) {
+    let scoped = false;
+    for (const tool of Object.keys(entry.tools)) {
+      const target = { account, tool };
+      const grant = toolPermission(next, target);
+      if (grant.policy !== 'auto') continue;
+      if (grant.source === 'account') scoped = true;
+      if (grant.source === 'global') global = true;
+      const old = toolPermission(previous, target);
+      if (expanded || old.policy !== 'auto' || old.source !== grant.source) added.push(target);
+    }
+    if (entry.policy === 'auto' && previous.accounts[account]?.policy !== 'auto' && !scoped)
+      return 'Select at least one inherited tool for app auto-approval.';
+  }
+  if (next.policy === 'auto' && previous.policy !== 'auto' && !global)
+    return 'Select at least one inherited tool for global auto-approval.';
+  if (!added.length) return;
+  if (!Object.values(next.contexts).some(Boolean)) return 'Select a context for auto-approval.';
+  const available = new Set(
+    (await catalog.list()).flatMap(({ account, tools }) => tools.map(({ tool }) => account + tool)),
+  );
+  if (added.some(({ account, tool }) => !available.has(account + tool)))
+    throw Object.assign(
+      new Error('The selected account or tool changed. Refresh permissions before saving.'),
+      { statusCode: 409 },
+    );
 }
 
 export function createPermissionStore(pool: Pool, ownerId: string) {
@@ -61,21 +113,12 @@ export function createPermissionStore(pool: Pool, ownerId: string) {
     },
     async record(
       client: PoolClient,
-      decision: {
-        account: string;
-        tool: string;
-        context: PermissionContext;
-        policy: string;
-        source: string;
-      },
+      decision: z.infer<typeof permissionScope> & { policy: string },
     ) {
-      await client.query('INSERT INTO evil_permission_history(owner_id,decision) VALUES ($1,$2)', [
-        ownerId,
-        decision,
-      ]);
       await client.query(
-        `DELETE FROM evil_permission_history WHERE owner_id=$1 AND id <= (SELECT id FROM evil_permission_history WHERE owner_id=$1 ORDER BY id DESC OFFSET 100 LIMIT 1)`,
-        [ownerId],
+        `WITH inserted AS (INSERT INTO evil_permission_history(owner_id,decision) VALUES ($1,$2))
+         DELETE FROM evil_permission_history WHERE owner_id=$1 AND id <= (SELECT id FROM evil_permission_history WHERE owner_id=$1 ORDER BY id DESC OFFSET 99 LIMIT 1)`,
+        [ownerId, decision],
       );
     },
     async history() {
@@ -126,23 +169,35 @@ export async function registerPermissions(
   app: FastifyInstance,
   pool: Pool,
   ownerId: string,
-  catalog?: ReturnType<typeof createPermissionCatalog>,
+  catalog?: Catalog,
 ) {
   const store = createPermissionStore(pool, ownerId);
   await store.initialize();
   const path = '/api/evil/permissions';
+  const snapshot = async () => ({ ...(await store.read()), history: await store.history() });
   app.get(path, async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return {
-      ...(await store.read()),
-      history: await store.history(),
-      catalog: (await catalog?.list()) ?? [],
-    };
+    return { ...(await snapshot()), catalog: (await catalog?.list()) ?? [] };
+  });
+  app.post(`${path}/refresh`, async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const refreshed = catalog ? await catalog.refresh() : { catalog: [], errors: [] };
+    return { ...refreshed, ...(await snapshot()) };
   });
   app.put(path, { bodyLimit: 256 * 1024 }, async (request, reply) => {
     const parsed = update.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: 'Invalid permission settings or revision.' });
-    return store.save(parsed.data.revision, parsed.data.settings);
+    const { revision, settings } = parsed.data;
+    if (catalog) {
+      const current = await store.read();
+      if (revision !== current.revision)
+        return reply
+          .code(409)
+          .send({ error: 'Permissions changed in another session. Reload before saving.' });
+      const error = await validateGrants(catalog, current.settings, settings);
+      if (error) return reply.code(400).send({ error });
+    }
+    return store.save(revision, settings);
   });
 }

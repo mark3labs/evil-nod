@@ -13,9 +13,11 @@ import {
   Notice,
 } from '../ui/ui';
 import { SettingRow } from '../ui/setting-row';
+import './permissions.css';
+import { RefreshCw } from '../ui/icons';
 import { EvilIcon } from './icon';
 import { Apps, Defaults, History } from './panels';
-import { changes, prepare, type Permissions, type Snapshot } from './permissions';
+import { changes, coverage, type Permissions, type Snapshot } from './permissions';
 import { evilSection, sections } from './routes';
 import '../components/account-settings.css';
 import '../components/account-region.css';
@@ -66,6 +68,10 @@ export default function EvilSettings({
   onClose(): void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const activeTab = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [section]);
   const [data, setData] = useState<Permissions>();
   const [draft, setDraft] = useState<PermissionSettings>();
   const [error, setError] = useState('');
@@ -74,6 +80,9 @@ export default function EvilSettings({
   const [review, setReview] = useState(false);
   const [exit, setExit] = useState<() => void>();
   const [reload, setReload] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [status, setStatus] = useState('');
+  const [refreshError, setRefreshError] = useState('');
   const needed = section !== 'General';
   useEffect(() => {
     if (!needed || data) return;
@@ -93,7 +102,37 @@ export default function EvilSettings({
       });
     return () => controller.abort();
   }, [needed, data, reload]);
-  const settings = data && draft ? prepare(data.settings, draft, data.catalog) : data?.settings;
+  const settings = draft ?? data?.settings;
+  async function refresh() {
+    if (refreshing || saving || !data) return;
+    setRefreshing(true);
+    setStatus('');
+    setRefreshError('');
+    try {
+      const history = section === 'History';
+      const next = await api<Permissions>(
+        history ? endpoint : `${endpoint}/refresh`,
+        history ? {} : { method: 'POST' },
+      );
+      if (next.revision !== data.revision && dirty) {
+        setStale(true);
+        setError('Permissions changed elsewhere.');
+        return;
+      }
+      if (!dirty) setDraft(undefined);
+      setData(next);
+      const count = next.catalog.reduce((n, item) => n + item.tools.length, 0);
+      setStatus(
+        history
+          ? 'History updated.'
+          : `Found ${count} ${count === 1 ? 'tool' : 'tools'}. No permissions changed.`,
+      );
+    } catch (reason) {
+      setRefreshError(`Refresh failed${failure(reason)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }
   const diff = data && settings && draft ? changes(data.settings, settings, data.catalog) : [];
   const dirty = diff.length > 0;
   useEffect(() => {
@@ -105,7 +144,8 @@ export default function EvilSettings({
     });
   }, [dirty, saving]);
   function edit(update: (settings: PermissionSettings) => void) {
-    if (!data || saving || stale) return;
+    if (!data || saving || stale || refreshing) return;
+    setStatus('');
     const next = structuredClone(dirty && draft ? draft : data.settings);
     update(next);
     setDraft(next);
@@ -130,6 +170,7 @@ export default function EvilSettings({
         body: JSON.stringify({ revision: data.revision, settings }),
       });
       setData({ ...data, ...result });
+      setStatus('Permissions saved.');
       setDraft(undefined);
       setError('');
     } catch (reason) {
@@ -150,7 +191,7 @@ export default function EvilSettings({
       }}
     >
       <DialogContent
-        className="account-settings settings-dialog"
+        className="account-settings settings-dialog evil-dialog"
         initialFocus={() => heading.current}
         finalFocus={false}
       >
@@ -162,12 +203,14 @@ export default function EvilSettings({
               return (
                 <li key={path}>
                   <a
+                    ref={section === label ? activeTab : undefined}
                     href={path}
                     className="settings-nav-item"
                     aria-current={section === label ? 'page' : undefined}
                     onClick={(event) => {
                       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                       event.preventDefault();
+                      setStatus('');
                       navigate(path, () => requestAnimationFrame(() => heading.current?.focus()));
                     }}
                   >
@@ -186,6 +229,37 @@ export default function EvilSettings({
                 <h2 id="evil-heading" tabIndex={-1} ref={heading}>
                   {section}
                 </h2>
+                {data && settings && needed && !stale && (
+                  <>
+                    <div className="evil-refresh" aria-busy={refreshing}>
+                      <span role="status">
+                        {status ||
+                          (section === 'History'
+                            ? 'Review what happened and why.'
+                            : 'Refresh to discover tools from connected services. This won’t change permissions.')}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={saving || refreshing}
+                        onClick={() => void refresh()}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        {refreshing
+                          ? 'Refreshing…'
+                          : section === 'History'
+                            ? 'Refresh history'
+                            : 'Refresh tools'}
+                      </Button>
+                    </div>
+                    {refreshError && (
+                      <Notice onDismiss={() => setRefreshError('')}>{refreshError}</Notice>
+                    )}
+                    {data.errors?.map((message, i) => (
+                      <Notice key={i}>{message}</Notice>
+                    ))}
+                  </>
+                )}
                 {section === 'General' ? (
                   <General />
                 ) : !data || !settings ? (
@@ -198,7 +272,7 @@ export default function EvilSettings({
                     settings.
                   </Notice>
                 ) : section === 'Permissions' ? (
-                  <Defaults settings={settings} edit={edit} />
+                  <Defaults catalog={data.catalog} settings={settings} edit={edit} />
                 ) : section === 'Apps' ? (
                   <Apps catalog={data.catalog} settings={settings} edit={edit} />
                 ) : (
@@ -224,7 +298,7 @@ export default function EvilSettings({
                     <Button variant="ghost" onClick={discard} disabled={saving}>
                       Discard
                     </Button>
-                    <Button disabled={saving} onClick={() => setReview(true)}>
+                    <Button disabled={saving || refreshing} onClick={() => setReview(true)}>
                       Save changes
                     </Button>
                   </>
@@ -252,7 +326,10 @@ export default function EvilSettings({
                 ? 'Leaving will discard your edits.'
                 : 'Saving invalidates pending app confirmations. Auto-approve grants a standing rule for listed tools. Trust still checks each action.'}
             </DialogDescription>
-            <dl className="settings-change-list">
+            {!exit && data && settings && (
+              <p>{coverage(settings, data.catalog).summary} · after saving</p>
+            )}
+            <dl className="settings-change-list evil-changes">
               {diff.map(({ label, before, after }, index) => (
                 <div key={index}>
                   <dt>{label}</dt>

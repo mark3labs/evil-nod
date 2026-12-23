@@ -1590,7 +1590,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
   const offeredActions = new Set<string>();
   const advertisedSchemas = new Map<
     string,
-    { schema: Record<string, unknown>; cachedAt: number; bindings: Map<string, string> }
+    { schema: Record<string, unknown>; cachedAt: number }
   >();
   const maxCachedSchemas = 500;
   const schemaTtlMs = 15 * 60 * 1000;
@@ -1599,15 +1599,10 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     const fields = schema.inputSchema ?? schema.input_schema ?? schema.parameters;
     return Boolean(fields && typeof fields === 'object' && !Array.isArray(fields));
   }
-  function rememberSchema(action: string, schema: Record<string, unknown>, rows: ConnectionRow[]) {
+  function rememberSchema(action: string, schema: Record<string, unknown>) {
     advertisedSchemas.delete(action);
     if (!hasFullToolSchema(schema)) return;
-    const bindings = new Map<string, string>();
-    for (const row of rows) {
-      const current = managedBinding(row);
-      if (current && action.startsWith(`${row.slug.toUpperCase()}_`)) bindings.set(row.id, current);
-    }
-    advertisedSchemas.set(action, { schema, cachedAt: Date.now(), bindings });
+    advertisedSchemas.set(action, { schema, cachedAt: Date.now() });
     if (advertisedSchemas.size > maxCachedSchemas) {
       const oldest = advertisedSchemas.keys().next().value;
       if (oldest !== undefined) advertisedSchemas.delete(oldest);
@@ -1622,32 +1617,139 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     }
     return entry.schema;
   }
-  async function permissionAccounts(connectionId?: string) {
+  const permissionSchemas = new Map<
+    string,
+    {
+      binding: string;
+      tools: Map<string, { schema: Record<string, unknown>; cachedAt: number }>;
+      known: Set<string>;
+    }
+  >();
+  function permissionBinding(row: ConnectionRow) {
+    if (!directApps.has(row.slug) && row.slug !== retiredNotionMcp) return managedBinding(row);
+  }
+  function rememberPermissionTools(
+    row: ConnectionRow,
+    services: Set<string>,
+    tools: unknown,
+    replace = false,
+  ) {
+    const binding = permissionBinding(row);
+    if (!binding) return;
+    if (!tools || typeof tools !== 'object' || Array.isArray(tools))
+      throw new IntegrationError('Invalid app tool catalog.', 502);
+    let entry = permissionSchemas.get(row.id);
+    if (entry?.binding !== binding) {
+      entry = { binding, tools: new Map(), known: new Set() };
+      permissionSchemas.set(row.id, entry);
+    }
+    if (replace) entry.tools.clear();
+    for (const [action, value] of Object.entries(tools as Record<string, unknown>)) {
+      if (
+        !/^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/.test(action) ||
+        action.length > 200 ||
+        isLocalFilesAction(action) ||
+        matchingService(action, services) !== row.slug
+      )
+        continue;
+      const schema = value as Record<string, unknown>;
+      if (
+        !schema ||
+        !hasFullToolSchema(schema) ||
+        (schema.toolkit !== undefined && schema.toolkit !== row.slug) ||
+        (schema.toolSlug !== undefined && schema.toolSlug !== action)
+      ) {
+        entry.tools.delete(action);
+        continue;
+      }
+      entry.known.add(action);
+      entry.tools.set(action, { schema, cachedAt: Date.now() });
+      if (entry.tools.size > maxCachedSchemas) entry.tools.delete(entry.tools.keys().next().value!);
+    }
+  }
+  async function loadPermissionTools(
+    row: ConnectionRow,
+    services: Set<string>,
+    signal: AbortSignal,
+    action?: string,
+  ) {
+    serviceWait('background');
+    const found = await withAccountSession(configuredOwner, [row], signal, (session) =>
+      session.search(action ?? row.slug, signal, 40),
+    );
+    signal.throwIfAborted();
+    if ((await binding(row.id)) !== managedBinding(row))
+      throw new IntegrationError('This connected account changed.', 409);
+    rememberPermissionTools(row, services, found.tools, !action);
+  }
+  async function refreshPermissionTools(
+    failed: (source: 'MCP' | 'Managed app', error: unknown) => void,
+  ) {
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45_000)]);
+    const managed = async () => {
+      const rows = await connectionRows(configuredOwner);
+      const services = knownServices(rows);
+      for (const row of rows) {
+        if (!permissionBinding(row)) continue;
+        signal.throwIfAborted();
+        await loadPermissionTools(
+          row,
+          services,
+          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        ).catch((error) => failed('Managed app', error));
+      }
+    };
+    const mcpFailed = (error: unknown) => failed('MCP', error);
+    await Promise.all([
+      managed().catch((error) => failed('Managed app', error)),
+      options.discovered?.refreshPermissionTools(signal, mcpFailed).catch(mcpFailed),
+    ]);
+  }
+  async function permissionAccounts(connectionId?: string, action?: string, pathId?: string) {
     const rows = await connectionRows(configuredOwner);
     const services = knownServices(rows);
-    const managed = rows.flatMap((row) => {
-      const binding = managedBinding(row);
+    const now = Date.now();
+    const fresh = (tool?: { cachedAt: number }) => tool && now - tool.cachedAt <= schemaTtlMs;
+    if (!connectionId) {
+      const active = new Set(rows.filter(permissionBinding).map((row) => row.id));
+      for (const id of permissionSchemas.keys()) if (!active.has(id)) permissionSchemas.delete(id);
+    }
+    if (connectionId && action) {
+      const row = rows.find((row) => row.id === connectionId);
+      const entry = permissionSchemas.get(connectionId);
       if (
-        !binding ||
-        (connectionId && row.id !== connectionId) ||
-        directApps.has(row.slug) ||
-        row.slug === retiredNotionMcp
-      )
-        return [];
-      const tools = Array.from(advertisedSchemas.keys()).flatMap((action) => {
-        const schema = toolSchema(action);
-        if (
-          !schema ||
-          advertisedSchemas.get(action)?.bindings.get(row.id) !== binding ||
-          !/^[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/.test(action) ||
-          isLocalFilesAction(action) ||
-          matchingService(action, services) !== row.slug ||
-          (schema.toolkit !== undefined && schema.toolkit !== row.slug) ||
-          (schema.toolSlug !== undefined && schema.toolSlug !== action)
-        )
-          return [];
-        return [{ action, schema }];
-      });
+        row &&
+        entry &&
+        entry.binding === permissionBinding(row) &&
+        entry.known.has(action) &&
+        !fresh(entry.tools.get(action))
+      ) {
+        await loadPermissionTools(
+          row,
+          services,
+          AbortSignal.any([stop.signal, AbortSignal.timeout(15_000)]),
+          action,
+        );
+        const updated = entry.tools.get(action);
+        if (!fresh(updated))
+          throw new IntegrationError(
+            'Cannot verify the connected tool definition. Refresh app permissions.',
+            409,
+          );
+      }
+    }
+    const managed = rows.flatMap((row) => {
+      const binding = permissionBinding(row);
+      if (!binding || (connectionId && row.id !== connectionId)) return [];
+      const entry = permissionSchemas.get(row.id);
+      const tools =
+        entry?.binding === binding
+          ? Array.from(entry.tools).flatMap(([action, tool]) =>
+              fresh(tool) && matchingService(action, services) === row.slug
+                ? [{ action, schema: tool.schema }]
+                : [],
+            )
+          : [];
       return [
         {
           connectionId: row.id,
@@ -1659,7 +1761,11 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
         },
       ];
     });
-    const discovered = (await options.discovered?.permissionAccounts(connectionId)) ?? [];
+    const discovered =
+      (await options.discovered?.permissionAccounts(
+        connectionId,
+        action === 'CONNECTED_MCP_CALL' ? pathId : undefined,
+      )) ?? [];
     return [...managed, ...discovered];
   }
 
@@ -1943,9 +2049,10 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
           for (const [action, schema] of Object.entries(found.tools as Record<string, unknown>)) {
             offeredActions.add(action);
             if (schema && typeof schema === 'object')
-              rememberSchema(action, schema as Record<string, unknown>, targetRows);
+              rememberSchema(action, schema as Record<string, unknown>);
             else advertisedSchemas.delete(action);
           }
+          for (const row of targetRows) rememberPermissionTools(row, services, found.tools);
           const filteredTools = Object.fromEntries(
             Object.entries(found.tools as Record<string, unknown>).filter(([action]) => {
               const slug = matchingService(action, services);
@@ -3195,6 +3302,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     watchState,
     assertOffered,
     permissionAccounts,
+    refreshPermissionTools,
     toolSchema,
     execute,
     executeApproved,

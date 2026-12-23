@@ -1,4 +1,4 @@
-import { createPermissionStore } from './evil/permissions.ts';
+import { createPermissionStore, permissionScope } from './evil/permissions.ts';
 import { randomUUID } from 'node:crypto';
 import { toUSVString } from 'node:util';
 import type { PoolClient } from 'pg';
@@ -36,6 +36,7 @@ import {
 
 function actionDetails(details: Record<string, unknown>, formatting = false) {
   const copy = { ...details };
+  delete copy.permissionScope;
   delete copy.permissionTarget;
   delete copy.permissionRevision;
   if (formatting) delete copy.permissionAccount;
@@ -973,6 +974,17 @@ export async function createApprovals(
     }
   }
 
+  async function recordConfirmation(
+    client: PoolClient,
+    details: Record<string, unknown> | null,
+    policy: string,
+  ) {
+    if (!details?.permissionScope) return;
+    const scope = permissionScope.safeParse(details.permissionScope);
+    if (scope.success)
+      await createPermissionStore(pool, ownerId).record(client, { ...scope.data, policy });
+  }
+
   async function acceptChat(
     client: PoolClient,
     input: ChatConfirmationInput,
@@ -1056,6 +1068,7 @@ export async function createApprovals(
       approved ? 'confirmed' : 'declined',
       turnId,
     ]);
+    if (!approved) await recordConfirmation(client, approval.details, 'Confirmation declined');
     afterCommit(client, () =>
       changed(approved ? 'approved' : 'declined', approval.action, approval.turn_source),
     );
@@ -1098,6 +1111,8 @@ export async function createApprovals(
         refused ? 'expired' : 'executing',
         refused ? JSON.stringify({ error: refused.error }) : null,
       ]);
+      if (refused)
+        await recordConfirmation(client, selected.details, 'Confirmed action did not run');
       return { ...selected, refused };
     });
     if (!approval) return undefined;
@@ -1161,8 +1176,8 @@ export async function createApprovals(
             status: notRun(error) ? ('expired' as const) : ('uncertain' as const),
             error: failureReason(error),
           }));
-    if (!approval.refused)
-      await pool.query(
+    if (!approval.refused) {
+      const updated = await pool.query(
         "UPDATE approvals SET status=$2,result=$3 WHERE id=$1 AND owner_id=$4 AND status='executing'",
         [
           approval.id,
@@ -1173,6 +1188,19 @@ export async function createApprovals(
           ownerId,
         ],
       );
+      if (updated.rowCount && approval.details?.permissionScope && !signal.aborted)
+        await withTurnLock(turnId, (client) =>
+          recordConfirmation(
+            client,
+            approval.details,
+            outcome.status === 'completed'
+              ? 'Confirmed action completed'
+              : outcome.status === 'expired'
+                ? 'Confirmed action did not run'
+                : 'Confirmed action failed or interrupted (outcome uncertain)',
+          ),
+        );
+    }
     changed(
       outcome.status === 'completed' ? 'executed' : outcome.status,
       approval.action,
