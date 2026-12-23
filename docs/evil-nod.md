@@ -14,6 +14,12 @@ Use **Evil Settings → Permissions** for defaults, **Apps** for account and too
 
 The resolver checks the execution context, then the tool, account and global policy. An inherited auto-approval applies only to tools explicitly included for that account binding and tool definition. A new tool or changed binding does not inherit that grant. Scheduled and background work default to standard behavior.
 
+### Bot collaboration
+
+`GET /api/evil/collaboration` returns the owner's revision, directional rules and event history. `PUT` replaces the rules using that revision (`null` on first save). Reload after HTTP 409. Messages and native tasks default to **Ask** independently. Only **Automatic** allows a bot to initiate that kind of collaboration without asking. Both bots must be active and belong to the owner.
+
+`composition.ts` initializes storage and exposes rules to the bot list. Runtime prompt, tools and reporting distinguish notes from assignments. `tasks.ts` records both assistant messages and the event in one locked transaction. `thread.ts` handles stop, provenance and retry fencing. `history.ts` marks peer messages as untrusted in search results and surrounding messages; `owner-instructions.ts` anchors trust to the originating chat. Bot settings, bot chat and chat rows mount the fork UI. The originating owner message groups the exchange. Each group allows up to 20 events across all bot pairs and both kinds of collaboration.
+
 ## Set up a fresh clone
 
 With `origin` pointing to `mark3labs/evil-nod`, run these commands once per clone. Git keeps the extra remote, default push destination and conflict resolution history local.
@@ -65,6 +71,8 @@ The maintenance tooling uses `package.json` for commands. `AGENTS.md` directs ag
 ## GitHub automation
 
 `evil` is the default branch. The mirror ruleset blocks updates, deletion and force pushes to `main` except for administrators. Only fast-forward the remote mirror after checking the upstream commit and reviewing the inherited push workflows on `main`.
+
+The fork skips **Windows startup and responsiveness** in `.github/workflows/ci.yml` because its Windows runner cannot create the WSL 2 virtual machine. The Windows installer and container checks keep their existing triggers.
 
 With Actions enabled and permission to create pull requests, **Evil Nod upstream sync** checks upstream daily at 07:27 UTC. You can also run it manually on `evil`. It opens one draft PR at a time from `sync/auto-<commit>` directly at the upstream commit. It never advances `main` or merges a PR. Review the existing draft before taking another update.
 

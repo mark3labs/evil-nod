@@ -1,3 +1,4 @@
+import { useCommunicationCard } from '../evil/communication-card';
 import { Tooltip } from '../ui/tooltip';
 const ResetChat = lazy(() =>
   import('../components/reset-chat').then((m) => ({ default: m.ResetChat })),
@@ -631,6 +632,11 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   handoff: boolean;
   actionsRef: { current: MessageRowActions };
 }) {
+  const card = useCommunicationCard(
+    message.id,
+    canReply ? () => actionsRef.current.reply(message) : undefined,
+  );
+  if (card && message.role === 'assistant' && !message.approval) return card;
   const work: MessageWork | undefined =
     workTitle && workStatus
       ? {

@@ -407,7 +407,7 @@ jobs:
   windows-startup:
     name: Windows startup and responsiveness
     needs: checks
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || needs.checks.outputs.windows_smoke == 'true'
+    if: github.repository != 'mark3labs/evil-nod' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || needs.checks.outputs.windows_smoke == 'true')
     runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 75
     env:

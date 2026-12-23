@@ -1444,7 +1444,7 @@ export async function createChannels(pool: Pool, options: ChannelOptions) {
       SELECT DISTINCT ON (m.id) m.id,i.source_id FROM messages m
       JOIN turns u ON u.id=m.turn_id AND u.owner_id=m.owner_id
       JOIN tasks t ON t.id=u.task_id AND t.owner_id=u.owner_id
-      JOIN messages ack ON ack.id=t.main_message_id AND ack.owner_id=t.owner_id
+      JOIN messages ack ON ack.id=t.main_message_id AND ack.owner_id=t.owner_id AND ack.bot_id IS NULL
       JOIN turns origin ON origin.id=ack.turn_id AND origin.owner_id=t.owner_id
       JOIN channel_inbox i ON i.owner_id=t.owner_id AND i.state='submitted' AND (
         (u.channel<>'web' AND i.channel=u.channel AND i.created_at<=m.created_at AND (u.channel_source_id IS NULL OR i.source_id=u.channel_source_id))

@@ -40,6 +40,7 @@ import {
   taskMessageSql,
 } from './turn-chain.ts';
 import { resemblesTaskAcknowledgement } from '../shared/task-ack.ts';
+import { recordCollaboration } from './evil/collaboration.ts';
 import { bareConfirmationAnswer } from './owner-instructions.ts';
 
 const now = z.string().trim().min(1);
@@ -59,6 +60,7 @@ const wakeCheck = z
 const credentialUrl = /(?<![\w/])(?:[a-z][a-z\d+.-]*:)?\/\/[^/\s?#<>]*@/iu;
 const input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }).strict(),
+  z.strictObject({ action: z.literal('message'), botId: z.uuid(), body: now.max(8000) }),
   z
     .object({
       action: z.literal('reply'),
@@ -233,11 +235,11 @@ export function createTasks(options: {
            COALESCE(${activeHandoffSql},false) AS handoff,
            COALESCE(q.text,CASE WHEN u.status='cancelled' THEN continuation.text END) AS question,
            COALESCE(q.id,CASE WHEN u.status='cancelled' THEN continuation.id END) AS question_message_id,
-           t.finish_message_id,CASE WHEN t.report_main OR t.coordinator_id IS NOT NULL THEN t.main_message_id END AS main_message_id,t.main_result_id,t.coordinator_id,
+           t.finish_message_id,CASE WHEN (t.report_main OR t.coordinator_id IS NOT NULL) AND origin.bot_id IS NULL THEN t.main_message_id END AS main_message_id,t.main_result_id,t.coordinator_id,
            (SELECT name FROM bots b WHERE b.owner_id=t.owner_id AND b.id=t.bot_id) AS bot_name,
            t.model,t.bot_id,CASE WHEN t.session_id=t.id THEN ${workKindSql('t', 'NULL')} END AS work,
            work_schedule.model AS schedule_model
-         FROM ranked t LEFT JOIN turns u ON u.id=t.turn_id AND u.owner_id=t.owner_id
+         FROM ranked t LEFT JOIN messages origin ON origin.owner_id=t.owner_id AND origin.id=t.main_message_id LEFT JOIN turns u ON u.id=t.turn_id AND u.owner_id=t.owner_id
          ${workOriginSql('t')}
          LEFT JOIN LATERAL (SELECT m.id,m.text FROM messages m
            WHERE u.status='waiting' AND m.owner_id=u.owner_id AND m.turn_id=u.id AND m.role='assistant' AND m.text<>'' AND m.hidden_at IS NULL
@@ -587,6 +589,7 @@ export function createTasks(options: {
   ): Promise<
     | Task
     | { tasks: Task[] }
+    | { sent: true }
     | {
         task?: Task;
         stopped?: { tasks: string[]; otherRuns: number };
@@ -597,20 +600,21 @@ export function createTasks(options: {
     const current = (
       await client.query('SELECT * FROM turns WHERE id=$1 AND owner_id=$2', [turn.turnId, ownerId])
     ).rows[0];
-    const main =
-      !current.bot_id &&
-      current.session_id === turn.threadId &&
+    const ownerChat =
+      current.session_id === (current.bot_id ?? turn.threadId) &&
       current.source === 'user' &&
       !current.background &&
       !current.proactive &&
       !current.task_id &&
       !turn.scheduledRun;
+    const main = ownerChat && !current.bot_id;
+    const peer = ownerChat && current.bot_id && sourceMessageId ? (current.bot_id as string) : null;
     const sameChat = (task: Task) =>
       (task.botId ?? null) === (current.bot_id ?? null) || (main && !!task.delegation);
     if (request.action === 'list') return { tasks: (await read(client)).filter(sameChat) };
     const own = async (ids: string[]) => {
       const { rows } = await client.query<{ id: string }>(
-        `SELECT id FROM tasks WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND (bot_id IS NOT DISTINCT FROM $3::uuid OR ($4 AND ($5 OR report_main OR coordinator_id IS NOT NULL)))`,
+        `SELECT id FROM tasks WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND (bot_id IS NOT DISTINCT FROM $3::uuid OR ($4 AND ($5 OR ((report_main OR coordinator_id IS NOT NULL) AND EXISTS(SELECT 1 FROM messages origin WHERE origin.owner_id=$1 AND origin.id=tasks.main_message_id AND origin.bot_id IS NULL)))))`,
         [ownerId, ids, current.bot_id ?? null, main, request.action === 'stop'],
       );
       if (rows.length !== new Set(ids).size) throw failure('That task belongs to another chat.');
@@ -618,6 +622,30 @@ export function createTasks(options: {
     const chatSession =
       current.session_id === turn.threadId ||
       Boolean(current.bot_id && current.session_id === current.bot_id);
+    if (request.action === 'message') {
+      if (!peer || !sourceMessageId)
+        throw failure('Only an owner request in a bot chat can send a note.');
+      const sentId = await insertAssistantMessage(client, turn, request.body);
+      const receivedId = await insertAssistantMessage(
+        client,
+        { ...turn, chat: request.botId },
+        request.body,
+      );
+      await client.query(
+        'UPDATE messages SET speaker_bot_id=$3,quiet=true WHERE id=$1 AND owner_id=$2',
+        [receivedId, ownerId, peer],
+      );
+      await recordCollaboration(client, ownerId, {
+        group: sourceMessageId,
+        from: peer,
+        to: request.botId,
+        body: request.body,
+        taskId: null,
+        sentId,
+        receivedId,
+      });
+      return { sent: true };
+    }
     if (request.action === 'reply') {
       if (current.task_id || !chatSession || !sourceMessageId)
         throw failure('Only a chat can send owner updates to tasks.');
@@ -663,9 +691,14 @@ export function createTasks(options: {
     let id: string;
     if (request.action === 'start') {
       if (request.botId || request.assignments) {
-        if (!main || !sourceMessageId || request.model || (request.botId && request.assignments))
+        if (
+          !ownerChat ||
+          !sourceMessageId ||
+          request.model ||
+          (request.botId && request.assignments)
+        )
           throw failure(
-            'Only an owner request in main chat can delegate to bots using their own models.',
+            'Only an owner request in chat can delegate to bots using their own models.',
           );
         const targets = new Set(request.assignments?.map((a) => a.botId) ?? [request.botId!]);
         if (
@@ -794,7 +827,7 @@ export function createTasks(options: {
           const starter = await insertAssistantMessage(
             client,
             { threadId: turn.threadId, turnId: child, chat: request.botId },
-            `From Nod · ${request.title}`,
+            peer ? request.title : `From Nod · ${request.title}`,
           );
           await client.query(`UPDATE messages SET quiet=true WHERE id=$1 AND owner_id=$2`, [
             starter,
@@ -804,6 +837,21 @@ export function createTasks(options: {
             `UPDATE tasks SET main_message_id=message_id,message_id=$3,report_main=$4,coordinator_id=$5 WHERE id=$1 AND owner_id=$2`,
             [id, ownerId, starter, !coordinator, coordinator?.id],
           );
+          if (peer && sourceMessageId && messageId) {
+            await client.query(
+              'UPDATE messages SET speaker_bot_id=$3 WHERE id=$1 AND owner_id=$2',
+              [starter, ownerId, peer],
+            );
+            await recordCollaboration(client, ownerId, {
+              group: sourceMessageId,
+              from: peer,
+              to: request.botId,
+              body: [request.title, request.doneWhen, request.brief].filter(Boolean).join('\n'),
+              taskId: id,
+              sentId: messageId,
+              receivedId: starter,
+            });
+          }
         }
         if (request.assignments) {
           await client.query(
@@ -1103,9 +1151,10 @@ export function createTasks(options: {
           }
           await client.query(
             `WITH delivered AS (
-            INSERT INTO messages(id,owner_id,thread_id,turn_id,role,text,attachments,presentation,reply_to_message_id,speaker_bot_id)
-            SELECT gen_random_uuid(),t.owner_id,u.thread_id,u.id,'assistant',COALESCE(m.text,t.result),COALESCE(m.attachments,'[]'::jsonb),m.presentation,t.main_message_id,t.bot_id
+            INSERT INTO messages(id,owner_id,thread_id,turn_id,role,text,attachments,presentation,reply_to_message_id,speaker_bot_id,bot_id)
+            SELECT gen_random_uuid(),t.owner_id,u.thread_id,u.id,'assistant',COALESCE(m.text,t.result),COALESCE(m.attachments,'[]'::jsonb),m.presentation,t.main_message_id,t.bot_id,origin.bot_id
             FROM turns u JOIN tasks t ON t.id=u.task_id AND t.owner_id=u.owner_id
+            JOIN messages origin ON origin.id=t.main_message_id AND origin.owner_id=t.owner_id
             LEFT JOIN messages m ON m.id=t.finish_message_id AND m.owner_id=t.owner_id AND m.bot_id=t.bot_id AND m.role='assistant'
             WHERE u.id=$1 AND u.owner_id=$2 AND t.state IN ('done','cancelled') AND t.report_main AND t.main_result_id IS NULL
               AND t.turn_id=u.id AND t.revision=t.applied_revision AND (m.id IS NOT NULL OR t.result<>'')
@@ -1129,7 +1178,7 @@ export function createTasks(options: {
       )
     ).rows[0];
     if (!row) return;
-    const outcomes = !row.bot_id
+    const outcomes = !row.main_message_id
       ? (
           await pool.query(
             `SELECT c.title,b.name,CASE WHEN c.state='open' THEN u.status ELSE c.state END AS status,c.result,m.text,m.attachments,m.presentation

@@ -1,3 +1,4 @@
+import { untrustedBlock } from '../shared/untrusted.ts';
 import { z } from 'zod';
 import type { Pool } from 'pg';
 import { ownerTimeZoneSql } from './preferences.ts';
@@ -38,6 +39,11 @@ export interface HistoryMessage {
   chat?: string;
 }
 
+function markPeer(row: HistoryMessage & { peer?: string | null }) {
+  if (row.peer) row.text = untrustedBlock('peer bot ' + row.peer, row.text);
+  return row;
+}
+
 export function createHistorySearch({
   pool,
   ownerId,
@@ -66,14 +72,14 @@ export function createHistorySearch({
            (SELECT m.* FROM messages m,hit WHERE m.owner_id=$1 AND m.hidden_at IS NULL AND ${activeThreadSql('m')} AND m.bot_id IS NOT DISTINCT FROM hit.bot_id AND (m.created_at,m.id)<(hit.created_at,hit.id) ORDER BY m.created_at DESC,m.id DESC LIMIT 5)
            UNION ALL (SELECT m.* FROM messages m,hit WHERE m.id=hit.id)
            UNION ALL (SELECT m.* FROM messages m,hit WHERE m.owner_id=$1 AND m.hidden_at IS NULL AND ${activeThreadSql('m')} AND m.bot_id IS NOT DISTINCT FROM hit.bot_id AND (m.created_at,m.id)>(hit.created_at,hit.id) ORDER BY m.created_at,m.id LIMIT 5))
-         SELECT id,role,CASE WHEN id=(SELECT id FROM hit) THEN text ELSE left(text,6000) END AS text,
+         SELECT id,role,CASE WHEN bot_id IS NOT NULL THEN speaker_bot_id END AS peer,CASE WHEN id=(SELECT id FROM hit) THEN text ELSE left(text,6000) END AS text,
            id<>(SELECT id FROM hit) AND length(text)>6000 AS shortened,turn_id,created_at,
            COALESCE((SELECT b.name FROM bots b WHERE b.id=nearby.bot_id AND b.owner_id=$1),'Nod') AS chat
          FROM nearby ORDER BY created_at,id`,
         [ownerId, around],
       );
       if (!rows.length) throw new Error('This history result is unavailable.');
-      return { messages: rows, complete: true, totalMatches: 1, nextCursor: null };
+      return { messages: rows.map(markPeer), complete: true, totalMatches: 1, nextCursor: null };
     }
     const boundary = before
       ? (
@@ -164,24 +170,24 @@ export function createHistorySearch({
              CROSS JOIN terms
              JOIN messages m ON m.id=ids.id AND m.owner_id=$1 AND m.thread_id=terms.thread_id AND m.hidden_at IS NULL),
            neighbors AS (
-             SELECT n.id,n.owner_id,n.role,n.text,n.turn_id,n.created_at,n.bot_id,p.id=n.id AS hit,p.place
+             SELECT n.id,n.owner_id,n.role,n.text,n.turn_id,n.created_at,n.bot_id,n.speaker_bot_id,p.id=n.id AS hit,p.place
              FROM picked p CROSS JOIN LATERAL (
-               (SELECT b.id,b.owner_id,b.role,b.text,b.turn_id,b.created_at,b.bot_id FROM messages b
+               (SELECT b.id,b.owner_id,b.role,b.text,b.turn_id,b.created_at,b.bot_id,b.speaker_bot_id FROM messages b
                 WHERE b.owner_id=$1 AND b.thread_id=p.thread_id AND b.bot_id IS NOT DISTINCT FROM p.bot_id
                   AND b.hidden_at IS NULL AND (b.created_at,b.id)<(p.created_at,p.id)
                 ORDER BY b.created_at DESC,b.id DESC LIMIT $3)
                UNION ALL
-               (SELECT c.id,c.owner_id,c.role,c.text,c.turn_id,c.created_at,c.bot_id FROM messages c WHERE c.id=p.id)
+               (SELECT c.id,c.owner_id,c.role,c.text,c.turn_id,c.created_at,c.bot_id,c.speaker_bot_id FROM messages c WHERE c.id=p.id)
                UNION ALL
-               (SELECT a.id,a.owner_id,a.role,a.text,a.turn_id,a.created_at,a.bot_id FROM messages a
+               (SELECT a.id,a.owner_id,a.role,a.text,a.turn_id,a.created_at,a.bot_id,a.speaker_bot_id FROM messages a
                 WHERE a.owner_id=$1 AND a.thread_id=p.thread_id AND a.bot_id IS NOT DISTINCT FROM p.bot_id
                   AND a.hidden_at IS NULL AND (a.created_at,a.id)>(p.created_at,p.id)
                 ORDER BY a.created_at,a.id LIMIT $3)
              ) n),
            shown AS (
-             SELECT id,owner_id,role,text,turn_id,created_at,bot_id,bool_or(hit) AS match,min(place) AS place
-             FROM neighbors GROUP BY id,owner_id,role,text,turn_id,created_at,bot_id)
-           SELECT s.id,s.role,CASE WHEN length(s.text)<=1200 THEN s.text
+             SELECT id,owner_id,role,text,turn_id,created_at,bot_id,speaker_bot_id,bool_or(hit) AS match,min(place) AS place
+             FROM neighbors GROUP BY id,owner_id,role,text,turn_id,created_at,bot_id,speaker_bot_id)
+           SELECT s.id,s.role,CASE WHEN s.bot_id IS NOT NULL THEN s.speaker_bot_id END AS peer,CASE WHEN length(s.text)<=1200 THEN s.text
              ELSE ts_headline('english',s.text,terms.q,'StartSel="",StopSel="",MaxWords=60,MinWords=20,MaxFragments=3,FragmentDelimiter=" … "') END AS text,
              length(s.text)>1200 AS shortened,s.turn_id,s.created_at,
              split_part(COALESCE(u.channel,'web'),':',1) AS channel,s.match,COALESCE(b.name,'Nod') AS chat
@@ -193,7 +199,7 @@ export function createHistorySearch({
       : { rows: [] as HistoryMessage[] };
     return {
       turns: turns.rows,
-      messages,
+      messages: messages.map(markPeer),
       complete: !nextCursor,
       totalMatches: page.rows[0]?.total ?? 0,
       nextCursor,

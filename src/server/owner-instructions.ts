@@ -191,7 +191,9 @@ export async function recentOwnerWords(
   const delegated = taskId
     ? `EXISTS(SELECT 1 FROM tasks d WHERE d.owner_id=$1 AND d.id=$4 AND d.main_message_id IS NOT NULL AND d.bot_id=${currentChat})`
     : 'false';
-  const chat = `CASE WHEN ${delegated} THEN NULL::uuid ELSE ${currentChat} END`;
+  const chat = taskId
+    ? `CASE WHEN ${delegated} THEN (SELECT s.bot_id FROM tasks d JOIN messages s ON s.owner_id=d.owner_id AND s.id=d.source_message_id WHERE d.owner_id=$1 AND d.id=$4) ELSE ${currentChat} END`
+    : currentChat;
   const { rows } = await pool.query<{
     id: string;
     text: string;
@@ -249,6 +251,7 @@ export async function recentOwnerWords(
          LEFT JOIN turns t ON t.id=a.turn_id AND t.owner_id=a.owner_id
          WHERE m.reply_to_message_id IS NULL AND a.owner_id=$1 AND a.thread_id=$2 AND a.role='assistant'
            AND a.hidden_at IS NULL AND (a.text<>'' OR a.presentation IS NOT NULL)
+           AND NOT (a.quiet AND a.speaker_bot_id IS NOT NULL)
            AND (a.created_at,a.id)<(m.created_at,m.id) AND a.created_at>m.created_at-interval '24 hours'
            AND a.created_at>=CASE WHEN m.created_at>=cleared.at THEN cleared.at ELSE '-infinity'::timestamptz END
            AND CASE WHEN a.turn_id IS NULL THEN COALESCE(a.delivered_channel,'web')=u.channel

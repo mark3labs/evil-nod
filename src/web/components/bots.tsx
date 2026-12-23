@@ -41,6 +41,7 @@ import { schedulesPath } from '../lib/schedule-reconciliation';
 import { readUiPreference, writeUiPreference } from '../lib/ui-preferences';
 import { desktopSettingsAvailable } from '../lib/desktop';
 import './bots.css';
+const CollaborationDialog = lazy(() => import('../evil/collaboration-settings'));
 const DesktopUpdateButton = lazy(() =>
   import('./desktop-update-button').then((module) => ({ default: module.DesktopUpdateButton })),
 );
@@ -570,6 +571,11 @@ export function ChatTop({
         </button>
       </h1>
       <div className="chat-top-tools" ref={toolsRef} />
+      {bot && panel.collaborationId === bot.id && (
+        <Suspense fallback={<PendingDialog onClose={() => panel.setCollaborationId(undefined)} />}>
+          <CollaborationDialog bot={bot} onClose={() => panel.setCollaborationId(undefined)} />
+        </Suspense>
+      )}
     </header>
   );
 }
@@ -619,12 +625,15 @@ export function NewBotDialog({ bots, onCreated }: { bots: Bot[]; onCreated(bot: 
 }
 
 const PanelContext = createContext<{
+  collaborationId?: string;
+  setCollaborationId(id?: string): void;
   shown: boolean;
   toggle(): void;
   needs: number;
   running: number;
   open: Task[];
 }>({
+  setCollaborationId() {},
   shown: false,
   toggle() {},
   needs: 0,
@@ -688,6 +697,8 @@ export function PanelProvider({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [collaborationId, setCollaborationId] = useState<string>();
+  if (collaborationId && collaborationId !== bot?.id) setCollaborationId(undefined);
   const [leavingFrom, setLeavingFrom] = useState<string>();
   if (open && !available) setOpen(false);
   const shown = open && available;
@@ -752,7 +763,15 @@ export function PanelProvider({
   }, [available]);
   return (
     <PanelContext.Provider
-      value={{ shown, toggle, needs, running: work.open.length - needs, open: work.open }}
+      value={{
+        collaborationId,
+        setCollaborationId,
+        shown,
+        toggle,
+        needs,
+        running: work.open.length - needs,
+        open: work.open,
+      }}
     >
       {children}
       {(shown || leavingFrom === path) && (
@@ -760,7 +779,7 @@ export function PanelProvider({
           bot={bot}
           closing={!shown}
           tasks={tasks}
-          dialogOpen={Boolean(view)}
+          dialogOpen={Boolean(view || collaborationId)}
           onOpen={setView}
           onAsk={onAsk}
           onClose={close}
@@ -813,10 +832,23 @@ function BotPanel({
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose, dialogOpen]);
+  const panel = usePanel();
   const close = (
-    <Button variant="ghost" size="icon" aria-label="Close settings" onClick={onClose}>
-      <X size={16} aria-hidden="true" />
-    </Button>
+    <>
+      {bot && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-haspopup="dialog"
+          onClick={() => panel.setCollaborationId(bot.id)}
+        >
+          Collaboration
+        </Button>
+      )}
+      <Button variant="ghost" size="icon" aria-label="Close settings" onClick={onClose}>
+        <X size={16} aria-hidden="true" />
+      </Button>
+    </>
   );
   return (
     <aside

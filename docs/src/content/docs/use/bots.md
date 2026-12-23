@@ -35,9 +35,21 @@ For one combined answer, try “Have @Scout check flights and @Penny check my bu
 
 To stop one task, open it and select **Stop**. “Stop @Scout” stops all of Scout's current work, including work you started in Scout's chat. **Stop** in main chat stops Nod and its assignments. It leaves independent bot work and future schedules alone.
 
+## Let bots work together
+
+Open a bot's panel and select **Collaboration** in its settings. Under **From** that bot, choose who can receive **Messages** and **Tasks** from it. **To** shows the reverse direction. **All bots** changes the current list, not future bots. Select **Save**.
+
+- **Ask** (the default) keeps the manual handoff below.
+- **Automatic** lets a bot share a note or assign work without a click. A note goes into the other chat without starting a run. A task starts work with the receiving bot's model.
+- **Disabled** blocks automatic delivery and tells the bot not to offer that handoff.
+
+For example, allow Scout to assign tasks to Penny. In Scout's chat, ask “Have Penny check my travel budget, then compare it with these flights.” Select **View thread** in either chat to follow progress, review results, answer questions or stop work. Select a bot in the thread to open its chat.
+
+Only a request you make in a bot chat can start these handoffs. Each request can send up to 20 notes and assignments in total. A task can't delegate again. A bot's notes, briefs and results don't count as your words or grant permission to act. The usual [approvals](/trust/approvals/) still apply.
+
 ## Send a draft manually
 
-Bots don't assign work to each other. When a bot or Nod writes something another bot should work on, such as a draft for your writing bot, it shows the text with a **Send to** button in that bot's avatar and color. Select it to send the text in that bot's chat as your message without leaving this chat; the button then becomes **Sent to**, which opens that chat when you want to check on it. If that bot is waiting for your answer in its own chat, Nod asks you to answer there first instead of sending over it. Read the text first: once sent, it counts as your words, like anything you type. If you keep talking here instead of sending it, the button hides. `/clear` works in Nod's chat only.
+When a bot or Nod writes something another bot should work on, such as a draft for your writing bot, it shows the text with a **Send to** button in that bot's avatar and color. Select it to send the text in that bot's chat as your message without leaving this chat; the button then becomes **Sent to**, which opens that chat when you want to check on it. If that bot is waiting for your answer in its own chat, Nod asks you to answer there first instead of sending over it. Read the text first: once sent, it counts as your words, like anything you type. If you keep talking here instead of sending it, the button hides. `/clear` works in Nod's chat only.
 
 ## What each bot owns
 

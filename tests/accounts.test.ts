@@ -9179,6 +9179,64 @@ describe('persisted setting analytics privacy', { skip: !process.env.TEST_DATABA
     return { database, captured, analytics, owner, changes };
   }
 
+  test('collaboration fences owner rules and concurrent events per originating message', async (t) => {
+    const { registerCollaboration, recordCollaboration, collaborationPeers } =
+      await import('../src/server/evil/collaboration.ts');
+    const { transaction } = await import('../src/server/transaction.ts');
+    const { database, owner } = await fixture(t);
+    const app = Fastify();
+    t.after(() => app.close());
+    await registerCollaboration(app, database, owner);
+    const from = randomUUID(),
+      to = randomUUID(),
+      foreign = randomUUID();
+    await database.query(
+      'CREATE TABLE bots(id uuid PRIMARY KEY,owner_id text,archived_at timestamptz)',
+    );
+    await database.query("INSERT INTO bots(id,owner_id) VALUES($1,$4),($2,$4),($3,'other')", [
+      from,
+      to,
+      foreign,
+      owner,
+    ]);
+    const url = '/api/evil/collaboration';
+    const save = (target: string) =>
+      app.inject({
+        method: 'PUT',
+        url,
+        payload: { revision: null, rules: [{ from, to: target, message: 'automatic' }] },
+      });
+    assert.equal((await save(foreign)).statusCode, 400);
+    assert.equal((await save(to)).statusCode, 200);
+    assert.equal((await save(to)).statusCode, 409);
+    assert.deepEqual(await collaborationPeers(database, owner, from), [
+      { from, to, message: 'automatic', task: 'ask' },
+    ]);
+    const group = randomUUID();
+    const record = (origin = group, taskId: string | null = null) =>
+      transaction(
+        (client) =>
+          recordCollaboration(client, owner, {
+            from,
+            to,
+            group: origin,
+            taskId,
+            body: 'Synthetic note',
+            sentId: randomUUID(),
+            receivedId: randomUUID(),
+          }),
+        database,
+      );
+    await assert.rejects(record(group, randomUUID()), /automatic/);
+    const writes = await Promise.allSettled(Array.from({ length: 21 }, () => record()));
+    assert.equal(writes.filter((w) => w.status === 'fulfilled').length, 20);
+    await record(randomUUID());
+    assert.equal((await app.inject({ url })).json().events.length, 21);
+    await database.query('UPDATE bots SET archived_at=now() WHERE id=$1', [to]);
+    await assert.rejects(record(randomUUID()), /active bots/);
+    assert.deepEqual(await collaborationPeers(database, owner, from), []);
+  });
+
   test('app permissions isolate owners, reject stale writes and never expand grants to new tools', async (t) => {
     const { registerPermissions, permissionTarget, resolvePermission, createPermissionStore } =
       await import('../src/server/evil/permissions.ts');

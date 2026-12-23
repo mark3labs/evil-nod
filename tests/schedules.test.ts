@@ -4416,6 +4416,7 @@ test(
       CREATE TABLE messages (
         id uuid PRIMARY KEY, owner_id text NOT NULL, thread_id uuid NOT NULL REFERENCES threads(id),
         turn_id uuid REFERENCES turns(id), reply_to_message_id uuid REFERENCES messages(id),
+        bot_id uuid, speaker_bot_id uuid, quiet boolean NOT NULL DEFAULT false,
         role text NOT NULL, text text NOT NULL DEFAULT '', display_text text,
         attachments jsonb NOT NULL DEFAULT '[]', input_attachments jsonb NOT NULL DEFAULT '[]',
         presentation jsonb, suggestions jsonb, answer_choices jsonb, question_answer jsonb,

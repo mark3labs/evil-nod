@@ -3248,6 +3248,14 @@ test('a question waits until a message sent mid-turn has its answer', async (t) 
             .find((tool) => tool.name === 'send_message')!
             .execute({ text: 'Starting the synthetic task.', intent: 'handoff' });
           const ask = input.tools.find((tool) => tool.name === 'ask_user')!;
+          await input.tools
+            .find((tool) => tool.name === 'task')!
+            .execute({
+              action: 'message',
+              botId: randomUUID(),
+              request: steeredId,
+              body: 'Synthetic note',
+            });
           const question = { question: 'Which synthetic address?' };
           asks.push(String(await ask.execute(question).catch((error) => error.message)));
           input.onEvent({ type: 'message_start' });
@@ -3268,6 +3276,7 @@ test('a question waits until a message sent mid-turn has its answer', async (t) 
     ...context(directory),
     turnId: randomUUID(),
     prompt: 'Draft the synthetic email',
+    task: async () => ({ sent: true }),
     takeMessages: async () =>
       taken
         ? []
@@ -3735,6 +3744,14 @@ test('task handoff shows only the start message unless a steered request needs a
       expected: [],
     },
     {
+      name: 'a peer note leaves the conversation open',
+      note: true,
+      earlyUpdate: false,
+      steer: false,
+      final: 'Here is the requested summary.',
+      expected: ['Here is the requested summary.'],
+    },
+    {
       name: 'chat work after the handoff',
       earlyUpdate: false,
       steer: false,
@@ -3770,7 +3787,11 @@ test('task handoff shows only the start message unless a steered request needs a
                   .execute({ text: acknowledgement, intent: 'update' });
               if ('steerBefore' in scenario && scenario.steerBefore)
                 incoming.push(...((await input.nextMessages?.()) ?? []).map((item) => item.text));
-              if ('forward' in scenario) {
+              if ('note' in scenario)
+                await input.tools
+                  .find((tool) => tool.name === 'task')!
+                  .execute({ action: 'message', botId: randomUUID(), body: 'Sample note' });
+              else if ('forward' in scenario) {
                 input.onEvent({ type: 'message_start' });
                 input.onEvent({
                   type: 'text_delta',

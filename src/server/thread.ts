@@ -1,3 +1,4 @@
+import { untrustedBlock } from '../shared/untrusted.ts';
 import { resolveMentions } from '../shared/bot-mentions.ts';
 import type { BotMention } from '../shared/contracts.ts';
 
@@ -1352,7 +1353,7 @@ export async function cancelTurns(
     `($3::uuid IS NULL OR ${alias}session_id=$3 OR EXISTS(SELECT 1 FROM tasks child
        WHERE child.owner_id=$2 AND child.coordinator_id=$3 AND child.state='open' AND child.session_id=${alias}session_id))
      AND ($6 OR $3::uuid IS NOT NULL OR ${alias}bot_id IS NOT DISTINCT FROM $5::uuid OR
-       ($5::uuid IS NULL AND EXISTS(SELECT 1 FROM tasks delegated WHERE delegated.owner_id=$2 AND delegated.session_id=${alias}session_id AND (delegated.report_main OR delegated.coordinator_id IS NOT NULL))))
+       EXISTS(SELECT 1 FROM tasks delegated JOIN messages start ON start.owner_id=delegated.owner_id AND start.id=delegated.main_message_id WHERE delegated.owner_id=$2 AND delegated.session_id=${alias}session_id AND start.bot_id IS NOT DISTINCT FROM $5::uuid AND (delegated.report_main OR delegated.coordinator_id IS NOT NULL)))
      AND (NOT $4 OR ${alias}session_id NOT IN ($1,COALESCE($5::uuid,$1)))`;
   const candidates = await client.query<{ id: string; live: boolean }>(
     `SELECT u.id,u.status<>'waiting' OR NOT ${laterSupersedingTurnSql} AS live FROM turns u
@@ -2368,7 +2369,7 @@ async function loadMessage(messageId: string | null) {
   const message = messageId
     ? (
         await pool.query(
-          `SELECT s.mentions,s.attachments,s.audio_caption,r.audio_caption AS reply_audio_caption,r.id,r.role,COALESCE(s.reply_quote,r.text) AS text,r.attachments AS reply_attachments,r.presentation,r.answer_choices,
+          `SELECT s.mentions,s.attachments,s.audio_caption,r.audio_caption AS reply_audio_caption,r.id,r.role,CASE WHEN r.bot_id IS NOT NULL THEN r.speaker_bot_id END AS peer,COALESCE(s.reply_quote,r.text) AS text,r.attachments AS reply_attachments,r.presentation,r.answer_choices,
            s.role='user' AND NOT EXISTS (
              SELECT 1 FROM messages earlier WHERE earlier.owner_id=s.owner_id AND earlier.thread_id=s.thread_id
                AND earlier.role='user' AND (earlier.created_at,earlier.id)<(s.created_at,s.id)
@@ -2383,6 +2384,7 @@ async function loadMessage(messageId: string | null) {
     ? {
         id: message.id as string,
         role: message.role as string,
+        peer: message.peer,
         text: message.text as string,
         ...(typeof message.reply_audio_caption === 'string'
           ? { audioCaption: message.reply_audio_caption }
@@ -2434,9 +2436,10 @@ async function loadTurnContext(turn: any, dependencies: ThreadDependencies) {
       `WITH seen AS (SELECT max(started_at) AS at FROM turns
          WHERE owner_id=$1 AND thread_id=$2 AND session_id=$6 AND id<>$4),
        ${backgroundBoundarySql('$1', '$2', '$4')}
-       SELECT id,role,text,audio_caption AS "audioCaption",created_at AS "createdAt",reaction,attachments,presentation,answer_choices AS "answerChoices",unseen,turn_id AS "turnId" FROM (
+       SELECT id,role,text,audio_caption AS "audioCaption",created_at AS "createdAt",reaction,attachments,presentation,answer_choices AS "answerChoices",unseen,turn_id AS "turnId",peer FROM (
        SELECT m.role,m.text,m.audio_caption,m.created_at,m.id,m.reaction,m.attachments,m.presentation,m.answer_choices,m.turn_id,
-       COALESCE(u.background AND m.created_at > COALESCE(seen.at,'-infinity'),false) AS unseen
+       CASE WHEN m.bot_id IS NOT NULL THEN m.speaker_bot_id END AS peer,
+       COALESCE((u.background OR m.speaker_bot_id IS NOT NULL) AND m.created_at > COALESCE(seen.at,'-infinity'),false) AS unseen
        FROM messages m JOIN threads th ON th.id=m.thread_id CROSS JOIN seen CROSS JOIN boundary
        LEFT JOIN turns u ON u.id=m.turn_id AND u.owner_id=m.owner_id
        WHERE m.owner_id=$1 AND m.thread_id=$2 AND m.hidden_at IS NULL AND m.id IS DISTINCT FROM $3::uuid
@@ -3200,6 +3203,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       const choices =
         row.role === 'assistant' ? answerChoicesSchema.safeParse(answerChoices) : undefined;
       if (choices?.success) row.text = questionWithChoices(row.text, choices.data);
+      if (row.peer) row.text = untrustedBlock('peer bot ' + row.peer, row.text);
       const files = (Array.isArray(attachments) ? attachments : []) as StoredAttachment[];
       return files.length
         ? {
@@ -3461,7 +3465,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
             title?: string;
           };
           const bound =
-            input.action === 'start' || input.action === 'reply'
+            input.action === 'start' || input.action === 'reply' || input.action === 'message'
               ? ownerRequest(request)
               : sourceMessageId;
           const prior =
@@ -3487,6 +3491,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
             sourcePrompt,
           ).then((res) => {
             if (input.action === 'start') taskStarted = true;
+            if (input.action === 'message') replyCommitted = true;
             if (taskContext?.assigned && input.action === 'finish') assignmentResult = input.result;
             return res;
           });

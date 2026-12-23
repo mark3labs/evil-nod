@@ -154,6 +154,7 @@ import { createApprovals, turnOrigin, turnStartedSideEffect } from './approvals.
 import { createCommunication, publicText } from './communication.ts';
 import { logFailure } from './failure-log.ts';
 import { askedBecause, createTrust } from './trust.ts';
+import { collaborationPeers, registerCollaboration } from './evil/collaboration.ts';
 import { untrustedBlock } from '../shared/untrusted.ts';
 import { createProactivity } from './proactivity.ts';
 import {
@@ -2971,6 +2972,9 @@ async function initializeApplication(
           if (action === 'bot_list') {
             const view = adapters.models?.view();
             const team = {
+              ...(turn.chat
+                ? { collaboration: await collaborationPeers(pool, ownerId, turn.chat) }
+                : {}),
               bots: await (async () => {
                 const [owned, live] = await Promise.all([bots.work(), activity.current()]);
                 return (await bots.list()).map(
@@ -3667,6 +3671,7 @@ async function initializeApplication(
   adapters.integrationBrowser?.registerRoutes(app);
   integrations.registerRoutes(app);
   await registerPermissions(app, pool, ownerId, permissionCatalog);
+  await registerCollaboration(app, pool, ownerId);
   localFiles.registerRoutes(app);
   computerUse.registerRoutes(app);
   chromeBrowser.registerRoutes(app);
