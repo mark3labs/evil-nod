@@ -261,6 +261,23 @@ test(
           assert.equal((await request(botScreen)).statusCode, 200);
           assert.equal(captures.at(-1), bot);
           assert.equal((await request(botHistory)).json().events.at(-1).kind, 'browser');
+          await db.pool.query(
+            'UPDATE threads SET chat_cleared_at=now(),chat_restarted_at=now() WHERE id=$1',
+            [thread.id],
+          );
+          await db.pool.query(
+            `INSERT INTO turn_events(id,turn_id,type,summary,session_id,browser_id) VALUES($1,$2,'tool_complete','browser',$3,$4)`,
+            [randomUUID(), botWork, bot, bot],
+          );
+          assert.equal((await request(main)).statusCode, 404);
+          assert.deepEqual((await request(main.replace('/screen?', '?'))).json().events, []);
+          assert.equal((await request(botScreen)).statusCode, 200);
+          assert.equal(captures.at(-1), bot);
+          assert.equal((await request(botHistory)).json().events.at(-1).status, 'completed');
+          await db.pool.query(
+            'UPDATE threads SET chat_cleared_at=NULL,chat_restarted_at=NULL WHERE id=$1',
+            [thread.id],
+          );
           assert.equal((await request(`${botScreen}&taskId=${a.id}`)).statusCode, 400);
           await db.pool.query('UPDATE bots SET archived_at=now() WHERE id=$1', [bot]);
           assert.equal((await request(botScreen)).statusCode, 404);

@@ -42,7 +42,7 @@ export function registerComputerScreen(
            AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM bots b WHERE b.owner_id=w.owner_id AND b.id=$4 AND b.archived_at IS NULL))
            AND ($3 IS NOT NULL OR w.bot_id IS NOT DISTINCT FROM $4::uuid)
            AND NOT w.withdrawn AND w.task_id IS NOT DISTINCT FROM $3::uuid
-           AND ($3 IS NOT NULL OR w.created_at>=GREATEST(th.chat_restarted_at,th.chat_cleared_at,'-infinity'))
+           AND ($3 IS NOT NULL OR $4 IS NOT NULL OR w.created_at>=GREATEST(th.chat_restarted_at,th.chat_cleared_at,'-infinity'))
            AND NOT starts_with(COALESCE(w.source_id,''),'evil.gateway:')
            AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM tasks t WHERE t.owner_id=w.owner_id
              AND t.id=$3 AND t.session_id=t.id AND t.turn_id=w.id AND t.state='open'))

@@ -52,10 +52,12 @@ export function Screen({
           );
           return;
         }
-        const at = Date.parse(response.headers.get('X-Screen-Captured-At') ?? '');
+        const captured = Date.parse(response.headers.get('X-Screen-Captured-At') ?? '');
+        const serverTime = Date.parse(response.headers.get('Date') ?? '');
+        const at = performance.now() - Math.max(0, serverTime - captured);
         const blob = await response.blob();
         if (signal.aborted) return;
-        if (!Number.isFinite(at) || Date.now() - at > 10000 || blob.type !== 'image/png')
+        if (!Number.isFinite(at) || performance.now() - at > 10000 || blob.type !== 'image/png')
           throw new Error('No recent browser snapshot.');
         if (url) URL.revokeObjectURL(url);
         url = URL.createObjectURL(blob);
@@ -96,7 +98,8 @@ export function Screen({
         <>
           <img draggable={false} src={frame.image} alt="Nod’s browser, read only" />
           <span>
-            Read only · Captured {Math.max(0, Math.floor((Date.now() - frame.at) / 1000))}s ago
+            Read only · Captured {Math.max(0, Math.floor((performance.now() - frame.at) / 1000))}s
+            ago
           </span>
         </>
       ) : (

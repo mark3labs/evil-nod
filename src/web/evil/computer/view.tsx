@@ -177,7 +177,7 @@ type Props = {
   taskId?: string;
   compact?: boolean;
   onClose: () => void;
-  onExpand?: (taskId?: string) => void;
+  onExpand?: () => void;
 };
 class ViewerBoundary extends Component<
   { children: ReactNode; onClose(): void },
@@ -217,7 +217,7 @@ export function ComputerView(props: Props) {
 function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props) {
   const tasks = state.tasks ?? [];
   const bots = state.bots ?? [];
-  const [selection, setSelection] = useState({ initial: taskId, id: taskId, automatic: true });
+  const [selection, setSelection] = useState({ id: taskId, automatic: true });
   const newest = state.activity?.findLast(
     (item) =>
       item.doing !== 'queued' &&
@@ -235,8 +235,7 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
   const bot = bots.find((b) => b.id === botId);
   const name = bot?.name ?? (botId || (id && !task) ? 'Unavailable' : 'Nod');
   const holding = task && ['working', 'queued', 'needs_you'].includes(task.status);
-  if (selection.initial !== taskId) setSelection({ initial: taskId, id: taskId, automatic: true });
-  else if (connected && selection.automatic && !holding && newest && selection.id !== liveId)
+  if (connected && selection.automatic && !holding && newest && selection.id !== liveId)
     setSelection({ ...selection, id: liveId });
   const query = new URLSearchParams({
     threadId: state.threadId,
@@ -397,7 +396,6 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
             onChange={(e) => {
               const value = e.target.value;
               setSelection({
-                initial: taskId,
                 automatic: value === 'live',
                 id: value === 'live' ? liveId : value || undefined,
               });
@@ -472,7 +470,7 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
           )}
           <button
             title={expanded ? 'Exit full screen' : 'Expand Computer'}
-            onClick={() => (onExpand ? onExpand(id) : setExpanded(!expanded))}
+            onClick={() => (onExpand ? onExpand() : setExpanded(!expanded))}
           >
             <Maximize2 size={16} />
           </button>

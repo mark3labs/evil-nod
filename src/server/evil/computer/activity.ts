@@ -19,7 +19,7 @@ const activity = `WITH selected AS (
     ON u.owner_id=s.owner_id AND u.thread_id=s.id AND u.session_id=s.session_id
   WHERE u.task_id IS NOT DISTINCT FROM $3::uuid AND NOT u.withdrawn AND ($3 IS NOT NULL OR u.bot_id IS NOT DISTINCT FROM $4::uuid)
     AND NOT starts_with(COALESCE(u.source_id,''),'evil.gateway:')
-    AND ($3 IS NOT NULL OR u.created_at>=COALESCE(s.cleared,'-infinity'))
+    AND ($3 IS NOT NULL OR $4 IS NOT NULL OR u.created_at>=COALESCE(s.cleared,'-infinity'))
   ORDER BY u.created_at DESC,u.id DESC LIMIT 100
 ), timeline AS (
   SELECT e.id,e.created_at AS at,

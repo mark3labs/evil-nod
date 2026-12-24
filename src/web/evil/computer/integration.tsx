@@ -9,7 +9,7 @@ const ComputerView = lazy(() =>
 const route = '/evil/computer';
 const wide = '(min-width: 1150px)';
 
-type Selection = { taskId?: string; chat: string; thread: string; full: boolean };
+type Selection = { request: number; taskId?: string; chat: string; thread: string; full: boolean };
 
 export function useComputer(
   path: string,
@@ -34,7 +34,14 @@ export function useComputer(
     const watch = (event: Event) => {
       const taskId = (event as CustomEvent<string | undefined>).detail ?? undefined;
       const split = window.matchMedia(wide).matches;
-      const open = () => select({ taskId, chat: path, thread, full: !split });
+      const open = () =>
+        select((previous) => ({
+          request: (previous?.request ?? 0) + 1,
+          taskId,
+          chat: path,
+          thread,
+          full: !split,
+        }));
       if (split) open();
       else navigate(route, open);
     };
@@ -45,14 +52,14 @@ export function useComputer(
     if (full) navigate(current?.chat ?? '/');
     select(undefined);
   };
-  const expand = (taskId?: string) => {
-    if (current) navigate(route, () => select({ ...current, taskId, full: true }));
+  const expand = () => {
+    if (current) navigate(route, () => select({ ...current, full: true }));
   };
   const panel = (full || current) && (
     <Suspense fallback={<Loading label="Opening Computer…" />}>
       {state ? (
         <ComputerView
-          key={thread}
+          key={`${thread}:${current?.request ?? 0}`}
           {...{ state, connected }}
           taskId={current?.taskId}
           compact={!full}
