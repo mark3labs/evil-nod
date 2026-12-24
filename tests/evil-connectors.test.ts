@@ -3,6 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import Fastify from 'fastify';
 import pg from 'pg';
+import { ModelRequestError } from '../src/ports/agent.ts';
+import { createGatewayRuntime } from '../src/server/evil/gateway-runtime.ts';
 import {
   ConnectorSetupError,
   type ConnectorSetupProvider,
@@ -308,7 +310,15 @@ test(
         ],
       ]),
       runtime: {
-        async respond({ text }) {
+        async respond(request) {
+          const { text } = request;
+          if (text === 'limited') {
+            const cause = new ModelRequestError('private-marker');
+            cause.failure = { kind: 'rate_limited', status: 429 };
+            return createGatewayRuntime({
+              runTurn: async () => ({ status: 'failed', cause }),
+            }).respond(request);
+          }
           received.push(text);
           if (text === 'bad response') throw new Error('private-marker');
           return text === 'third' ? 'uncertain' : 'answer';
@@ -390,6 +400,11 @@ test(
     await next({ ...dm, messageId: '6', text: 'bad response' });
     const failed = await run(pending[5]);
     await assert.rejects(failed.result, /model/);
+    assert.doesNotMatch(JSON.stringify(status()), /private-marker/);
+    await next({ ...dm, messageId: '7', text: 'limited' });
+    const limited = await run(pending[6]);
+    await assert.rejects(limited.result, /rate_limited.*429/);
+    assert.match(status()?.failure ?? '', /rate_limited.*429/);
     assert.doesNotMatch(JSON.stringify(status()), /private-marker/);
     const uncertain = await run(pending[3]);
     await assert.rejects(uncertain.result, /Delivery/);

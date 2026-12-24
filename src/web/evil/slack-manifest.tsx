@@ -4,11 +4,23 @@ import { Button, Notice } from '../ui/ui';
 
 function manifest(bot: string) {
   const name = Array.from(bot.trim().replace(/\s+/g, ' ')).slice(0, 35).join('') || 'Nod bot';
+  const username = name.toLowerCase();
+  const displayName = [
+    'general',
+    'everyone',
+    'channel',
+    'here',
+    'all',
+    'slackbot',
+    'slack',
+  ].includes(username)
+    ? `nod-${username}`
+    : name;
   return JSON.stringify(
     {
       display_information: { name },
       features: {
-        bot_user: { display_name: name, always_online: false },
+        bot_user: { display_name: displayName, always_online: false },
         app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       },
       oauth_config: {

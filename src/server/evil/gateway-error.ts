@@ -1,3 +1,4 @@
+import { ModelRequestError, type ModelFailure } from '../../ports/agent.ts';
 import { ConnectorSetupError } from '../../ports/evil/connector-setup.ts';
 
 const failures = {
@@ -11,8 +12,34 @@ const failures = {
   delivery: 'Delivery could not be confirmed. Check Slack before sending again.',
 } as const;
 
+const modelKinds = new Set<ModelFailure['kind']>([
+  'authentication',
+  'permission',
+  'rate_limited',
+  'timeout',
+  'unavailable',
+  'invalid_request',
+  'unknown',
+  'tools_unsupported',
+  'quota_exhausted',
+  'context_too_large',
+  'output_limit',
+  'invalid_tool_calls',
+  'preparation_limit',
+]);
+
+function detail(cause: unknown) {
+  if (cause instanceof ConnectorSetupError) return ' ' + cause.message;
+  if (!(cause instanceof ModelRequestError) || !cause.failure) return '';
+  const { kind, status } = cause.failure;
+  const reason = modelKinds.has(kind) ? ` ${kind}` : '';
+  return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+    ? `${reason} (HTTP ${status})`
+    : reason;
+}
+
 export class GatewayError extends Error {
   constructor(reason: keyof typeof failures, cause?: unknown) {
-    super(failures[reason] + (cause instanceof ConnectorSetupError ? ' ' + cause.message : ''));
+    super(failures[reason] + detail(cause));
   }
 }

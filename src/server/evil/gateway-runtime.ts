@@ -1,3 +1,4 @@
+import { ModelRequestError } from '../../ports/agent.ts';
 import type { RuntimeContext, RuntimeResult } from '../../ports/agent.ts';
 import type { GatewayRuntime } from '../../ports/evil/gateway.ts';
 
@@ -37,7 +38,10 @@ export function createGatewayRuntime(dependencies: {
         manage: unavailable,
       });
       input.signal.throwIfAborted();
-      if (result.status !== 'succeeded') throw new Error('Gateway model turn failed.');
+      if (result.status !== 'succeeded') {
+        if (result.cause instanceof ModelRequestError) throw result.cause;
+        throw new Error('Gateway model turn failed.');
+      }
       const text = replies.join('\n').trim();
       if (!text || text.length > 100_000)
         throw new Error('Gateway model returned an invalid reply.');
