@@ -1,7 +1,8 @@
 import { EventEmitter, once } from 'node:events';
 import type { Pool } from 'pg';
 import type { GatewayFactory, GatewayListener, GatewayRuntime } from '../../ports/evil/gateway.ts';
-import type { ConnectorSummary } from '../../shared/evil/connectors.ts';
+import { GatewayError } from './gateway-error.ts';
+import type { ConnectorActivity, ConnectorSummary } from '../../shared/evil/connectors.ts';
 import type { ThreadDependencies } from '../thread.ts';
 import type { createConnectorSettings } from './connectors.ts';
 import { createGatewayStore } from './gateway-store.ts';
@@ -11,12 +12,16 @@ import { ConnectorSetupError } from '../../ports/evil/connector-setup.ts';
 type Options = Parameters<typeof createGateway>[0];
 type Entry = {
   revision: string;
-  ready?: boolean;
+  activity: ConnectorActivity;
   listener?: GatewayListener;
   error?: string;
   attempts: number;
   next: number;
 };
+function failure(entry: Entry, message: string) {
+  entry.activity.failure = message;
+  entry.activity.failedAt = Date.now();
+}
 const key = (provider: string, installation: string) => JSON.stringify([provider, installation]);
 export async function createGatewayManager(options: {
   pool: Pool;
@@ -24,6 +29,7 @@ export async function createGatewayManager(options: {
   settings: ReturnType<typeof createConnectorSettings>;
   factories: Map<string, GatewayFactory>;
   runtime: GatewayRuntime;
+  modelBlock?(): Promise<'configuration' | 'limit' | undefined>;
   enqueue: Options['enqueue'];
   authorize: (
     threadId: string,
@@ -53,6 +59,8 @@ export async function createGatewayManager(options: {
         error instanceof ConnectorSetupError
           ? error.message
           : 'Connector startup failed: transport unavailable.';
+      entry.activity.connected = false;
+      failure(entry, entry.error);
       entry.next =
         Date.now() +
         Math.min(60000, 1000 * 2 ** Math.min(6, entry.attempts++)) * (0.5 + Math.random() / 2);
@@ -76,6 +84,7 @@ export async function createGatewayManager(options: {
               )
                 return;
               const pending = options.admit(async () => {
+                entry.activity.receivedAt = Date.now();
                 if (event.kind === 'direct' && /^[A-Za-z0-9_-]{32}$/.test(event.text)) {
                   await settings.handleLink(
                     provider,
@@ -87,7 +96,13 @@ export async function createGatewayManager(options: {
                   return;
                 }
                 if (!item.policy.enabled || !item.verifiedOwner) return;
-                await gateway.accept(event);
+                const result = await gateway.accept(event);
+                if (
+                  result !== 'accepted' &&
+                  result !== 'duplicate' &&
+                  (event.kind === 'direct' || event.targets.includes(event.identity))
+                )
+                  failure(entry, new GatewayError('access').message);
               });
               if (!pending) throw new Error('Gateway intake paused.');
               await pending;
@@ -105,7 +120,7 @@ export async function createGatewayManager(options: {
           await listener.start();
           if (!current()) await stop(entry);
           else if (!entry.error) {
-            entry.ready = true;
+            entry.activity.connected = true;
             changes.emit('change');
           }
         },
@@ -138,7 +153,12 @@ export async function createGatewayManager(options: {
         if (previous && (!previous.error || Date.now() < previous.next)) continue;
         if (previous) await stop(previous);
         if (closed) return;
-        const entry = { revision: item.revision, attempts: previous?.attempts ?? 0, next: 0 };
+        const entry = {
+          activity: { ...previous?.activity, connected: false },
+          revision: item.revision,
+          attempts: previous?.attempts ?? 0,
+          next: 0,
+        };
         entries.set(id, entry);
         void connect(item, entry);
       }
@@ -160,7 +180,7 @@ export async function createGatewayManager(options: {
       const route = key(work.provider, work.event.installation);
       const entry = entries.get(route);
       if (entry && entry.revision !== work.revision) return false;
-      if (!entry?.ready || !entry.listener || entry.error) {
+      if (!entry?.activity.connected || !entry.listener || entry.error) {
         await once(changes, 'change', { signal });
         continue;
       }
@@ -180,8 +200,14 @@ export async function createGatewayManager(options: {
         enqueue,
         authorize: (input) => options.authorize(turn.threadId, work.provider, input),
       });
+      let stage: 'model' | 'trust' | 'delivery' | 'changed' = 'changed';
       try {
-        return await gateway.process({
+        const blocked = await options.modelBlock?.();
+        if (blocked) throw new GatewayError(blocked);
+        const result = await gateway.process({
+          stage: (value) => {
+            stage = value;
+          },
           id,
           sessionId: turn.sessionId,
           nod,
@@ -189,8 +215,15 @@ export async function createGatewayManager(options: {
           signal,
           current,
         });
+        if (!result) throw new GatewayError('changed');
+        entry.activity.repliedAt = Date.now();
+        return true;
       } catch (error) {
-        if (error !== unavailable) throw error;
+        if (error === unavailable) continue;
+        if (signal.aborted) throw error;
+        const problem = error instanceof GatewayError ? error : new GatewayError(stage, error);
+        failure(entry, problem.message);
+        throw problem;
       }
     }
     return false;
@@ -201,8 +234,10 @@ export async function createGatewayManager(options: {
   refresh();
   return {
     run,
-    status: (provider: string, installation: string) =>
-      entries.get(key(provider, installation))?.error,
+    status(provider: string, installation: string, revision: string) {
+      const entry = entries.get(key(provider, installation));
+      return entry?.revision === revision ? { ...entry.activity } : undefined;
+    },
     async close() {
       closed = true;
       changes.emit('change');

@@ -1,3 +1,4 @@
+import { GatewayError } from './evil/gateway-error.ts';
 import { untrustedBlock } from '../shared/untrusted.ts';
 import { resolveMentions } from '../shared/bot-mentions.ts';
 import type { BotMention, TaskCancelReason } from '../shared/contracts.ts';
@@ -3086,9 +3087,11 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
           ),
         );
         outcome = succeeded ? 'succeeded' : 'failed';
-      } catch {
+      } catch (error) {
         await current((client) =>
-          finishTurn(client, turnId, 'failed', { error: 'Gateway turn failed.' }),
+          finishTurn(client, turnId, 'failed', {
+            error: error instanceof GatewayError ? error.message : 'Gateway turn failed.',
+          }),
         ).catch(() => {});
       }
       return;

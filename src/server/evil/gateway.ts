@@ -1,3 +1,4 @@
+import { GatewayError } from './gateway-error.ts';
 import type { PoolClient } from 'pg';
 import type { GatewayProvider, GatewayRuntime } from '../../ports/evil/gateway.ts';
 import { gatewayIngress, type GatewayIngress } from '../../shared/evil/gateway.ts';
@@ -44,6 +45,7 @@ export function createGateway(options: {
     turnId: string;
     nod: string;
     delivery: Delivery;
+    channelAccess?: { joined: boolean; verifiedMember: boolean; trigger: string };
   }): Promise<false | ((client: PoolClient) => Promise<void>)>;
 }) {
   const { store, provider, runtime, enqueue, authorize } = options;
@@ -67,6 +69,7 @@ export function createGateway(options: {
       turnId: string;
       signal: AbortSignal;
       current: Current;
+      stage?(stage: 'model' | 'trust' | 'delivery'): void;
     }) {
       const { id, sessionId, nod, turnId, signal, current } = input;
       signal.throwIfAborted();
@@ -78,6 +81,7 @@ export function createGateway(options: {
         !supportsGatewayIngress(provider, initial.event)
       )
         return false;
+      input.stage?.('model');
       const text = await runtime.respond({
         text: initial.event.text,
         transcript: initial.transcript,
@@ -99,8 +103,14 @@ export function createGateway(options: {
         text,
         signal,
       };
-      const validate = await authorize({ turnId, nod, delivery });
-      if (!validate) return false;
+      input.stage?.('trust');
+      const validate = await authorize({
+        turnId,
+        nod,
+        delivery,
+        channelAccess: initial.channelAccess,
+      });
+      if (!validate) throw new GatewayError('rule');
       const attempted = await current(async (client) => {
         const valid = await store.load(client, id, sessionId, nod, 'pending');
         if (
@@ -124,6 +134,7 @@ export function createGateway(options: {
           return false;
         signal.throwIfAborted();
         await validate(client);
+        input.stage?.('delivery');
         await provider.deliver(delivery);
         signal.throwIfAborted();
         await store.finish(client, id, text);

@@ -269,6 +269,7 @@ test(
     const pending: Array<{ id: string; sessionId: string; nod: string }> = [];
     const delivered: string[] = [];
     const received: string[] = [];
+    let allow = true;
     const manager = await createGatewayManager({
       pool,
       owner: 'owner-0',
@@ -309,6 +310,7 @@ test(
       runtime: {
         async respond({ text }) {
           received.push(text);
+          if (text === 'bad response') throw new Error('private-marker');
           return text === 'third' ? 'uncertain' : 'answer';
         },
       },
@@ -316,6 +318,7 @@ test(
         pending.push(work);
       },
       async authorize() {
+        if (!allow) return false;
         return async () => {};
       },
     });
@@ -333,6 +336,10 @@ test(
       text: 'question',
     };
     await accept({ ...dm, sender: 'other', text: 'private-marker' });
+    const status = () => manager.status('slack', installation, active.revision);
+    assert.ok(status()?.failedAt);
+    assert.ok(!JSON.stringify(status()).includes('private-marker'));
+    assert.equal(manager.status('slack', installation, randomUUID()), undefined);
     await Promise.all([accept(dm), accept(dm)]);
     assert.equal(pending.length, 1);
     const run = async (work: (typeof pending)[number]) => {
@@ -368,13 +375,25 @@ test(
     t.mock.timers.tick(3000);
     const next = await reconnected;
     assert.equal(await queued.result, true);
+    assert.ok(status()?.repliedAt);
     await next(dm);
     assert.equal(pending.length, 1);
     await next({ ...dm, messageId: '2' });
     await next({ ...dm, messageId: '3' });
     await next({ ...dm, messageId: '4', text: 'third' });
+    allow = false;
+    await next({ ...dm, messageId: '5', text: 'blocked' });
+    const blocked = await run(pending[4]);
+    await assert.rejects(blocked.result, /Trust/);
+    assert.match(status()?.failure ?? '', /Trust/);
+    allow = true;
+    await next({ ...dm, messageId: '6', text: 'bad response' });
+    const failed = await run(pending[5]);
+    await assert.rejects(failed.result, /model/);
+    assert.doesNotMatch(JSON.stringify(status()), /private-marker/);
     const uncertain = await run(pending[3]);
-    await assert.rejects(uncertain.result, /delivery uncertain/);
+    await assert.rejects(uncertain.result, /Delivery/);
+    assert.equal(status()?.connected, false);
     const cancelled = await run(pending[1]);
     cancelled.controller.abort();
     await assert.rejects(cancelled.result, { name: 'AbortError' });
@@ -382,7 +401,108 @@ test(
     await owner.disconnect('slack', { installation, revision: active.revision });
     t.mock.timers.tick(3000);
     assert.equal(await revoked.result, false);
-    assert.deepEqual(received, ['question', 'third']);
+    assert.deepEqual(received, ['question', 'blocked', 'bad response', 'third']);
     assert.deepEqual(delivered, ['inbox:alice:answer']);
+  },
+);
+
+test(
+  'joined channels admit new members without granting DMs or bypassing reply modes',
+  options,
+  async (t) => {
+    const { owner, pool, input } = await fixture(t, true);
+    const saved = await owner.save('slack', input);
+    const { code } = await owner.beginLink('slack', installation, saved.revision);
+    await owner.handleLink('slack', installation, 'alice', code);
+    const [linked] = await owner.list();
+    const { createGatewayStore } = await import('../src/server/evil/gateway-store.ts');
+    const { transaction } = await import('../src/server/transaction.ts');
+    const store = createGatewayStore(pool, 'owner-0', owner.resolve);
+    await store.initialize();
+    const event = {
+      installation,
+      identity,
+      kind: 'shared' as const,
+      conversation: 'new-channel',
+      thread: 'one',
+      messageId: 'one',
+      sender: 'bob',
+      targets: [identity],
+      text: 'question',
+    };
+    const queued: Array<{ id: string; sessionId: string; nod: string }> = [];
+    const intake = (patch: Partial<import('../src/shared/evil/gateway.ts').GatewayIngress>) =>
+      store.intake('slack', { ...event, ...patch }, async (_, work) => {
+        queued.push(work);
+      });
+    const team = {
+      ...input.policy,
+      enabled: true,
+      channels: 'joined' as const,
+      everyone: true,
+      mentions: false,
+    };
+    const active = await owner.save('slack', {
+      installation,
+      revision: linked.revision,
+      policy: team,
+    });
+    assert.equal(
+      await intake({ kind: 'direct', conversation: 'dm', targets: [], thread: null }),
+      'denied',
+    );
+    assert.equal(await intake({ targets: [] }), 'denied');
+    assert.equal(await intake({}), 'accepted');
+    assert.equal(await intake({ messageId: 'two', targets: [] }), 'denied');
+    await transaction(async (client) => {
+      const work = queued[0];
+      assert.ok(await store.load(client, work.id, work.sessionId, work.nod, 'pending'));
+      await store.markAttempt(client, work.id);
+      await store.finish(client, work.id, 'response');
+    }, pool);
+    assert.equal(await intake({ messageId: 'two', targets: [] }), 'accepted');
+    assert.equal(await intake({ messageId: 'other', thread: 'other', targets: [] }), 'denied');
+    const all = await owner.save('slack', {
+      installation,
+      revision: active.revision,
+      policy: { ...team, everyMessage: true },
+    });
+    const previous = queued[1];
+    assert.equal(
+      await transaction(
+        (client) => store.load(client, previous.id, previous.sessionId, previous.nod, 'pending'),
+        pool,
+      ),
+      null,
+    );
+    assert.equal(await intake({ messageId: 'other', thread: 'other', targets: [] }), 'accepted');
+    assert.equal(await intake({ messageId: 'different', targets: ['another-bot'] }), 'denied');
+    const restricted = await owner.save('slack', {
+      installation,
+      revision: all.revision,
+      policy: { ...team, mentions: true, everyone: false },
+    });
+    assert.equal(await intake({ messageId: 'restricted' }), 'denied');
+    assert.equal(await intake({ messageId: 'restricted', sender: 'alice' }), 'accepted');
+    assert.equal(
+      await intake({ messageId: 'unmentioned', sender: 'alice', targets: [] }),
+      'denied',
+    );
+    await owner.save('slack', {
+      installation,
+      revision: restricted.revision,
+      policy: { ...input.policy, enabled: true, channels: 'none' },
+    });
+    assert.equal(await intake({ messageId: 'disabled', sender: 'alice' }), 'denied');
+    assert.equal(
+      await intake({
+        kind: 'direct',
+        conversation: 'dm',
+        sender: 'alice',
+        targets: [],
+        thread: null,
+      }),
+      'accepted',
+    );
   },
 );

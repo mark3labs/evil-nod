@@ -24,6 +24,9 @@ export type GatewayBinding = {
   enabled: boolean;
   directMessages?: boolean;
   strictMentions?: boolean;
+  allJoined?: boolean;
+  everyone?: boolean;
+  everyMessage?: boolean;
   users: string[];
   conversations: string[];
 };

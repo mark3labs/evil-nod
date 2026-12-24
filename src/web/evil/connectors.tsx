@@ -5,6 +5,9 @@ import { Checkbox, Switch } from '../ui/check-controls';
 import Select from '../ui/select';
 import { SettingRow } from '../ui/setting-row';
 import { Button, Field, Input, Loading, Notice } from '../ui/ui';
+import { SlackManifest } from './slack-manifest';
+import { SlackRule } from './slack-rule';
+import './connectors.css';
 
 const path = '/api/evil/connectors';
 const slack = path + '/slack';
@@ -17,9 +20,13 @@ type Settings = {
 type Identity = Pick<ConnectorSummary, 'installation' | 'identity'>;
 type Link = { code: string; expiresInSeconds: number };
 
+function redact(value: string) {
+  return value.replace(/(?:xox[baprs]|xapp)-[\w-]+/gi, '[redacted]');
+}
+
 function failure(reason: unknown) {
   const status = reason instanceof ApiError ? ' (HTTP ' + reason.status + ')' : '';
-  return errorMessage(reason).replace(/(?:xox[baprs]|xapp)-[\w-]+/gi, '[redacted]') + status;
+  return redact(errorMessage(reason)) + status;
 }
 
 export function Connectors() {
@@ -28,74 +35,87 @@ export function Connectors() {
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
+  const pending = useRef<AbortController | null>(null);
   function refresh() {
+    pending.current?.abort();
     setLoading(true);
     setReload((value) => value + 1);
   }
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    api<Settings>(path, { signal })
-      .then((result) => {
-        if (!signal.aborted) {
-          setSettings({ ...result, bots: result.bots ?? [] });
-          setError('');
-        }
-      })
-      .catch((reason) => {
-        if (!signal.aborted) setError('Failed to load connectors: ' + failure(reason));
-      })
-      .finally(() => {
-        if (!signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
+    pending.current = controller;
+    let timer: number;
+    function poll() {
+      void api<Settings>(path, { signal })
+        .then((result) => {
+          if (!signal.aborted) {
+            setSettings({ ...result, bots: result.bots ?? [] });
+            setError('');
+          }
+        })
+        .catch((reason) => {
+          if (!signal.aborted) setError('Failed to load connectors: ' + failure(reason));
+        })
+        .finally(() => {
+          if (signal.aborted) return;
+          setLoading(false);
+          timer = window.setTimeout(poll, 8000);
+        });
+    }
+    poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [reload]);
   const items = settings?.installations.filter((item) => item.provider === 'slack') ?? [];
   return (
     <>
       <section className="account-region" aria-labelledby="evil-connectors-slack">
-        <h3 id="evil-connectors-slack">Slack</h3>
-        <Notice kind="info">
-          Shared conversations never use your private chat, memory, workspace, connected apps or
-          approvals. Tools are unavailable. Telegram and WhatsApp are unchanged.
-        </Notice>
-        <SettingRow
-          label="Socket Mode"
-          description="Use a dedicated Slack app with Socket Mode enabled. Invite the app to each channel you want to use."
-        >
-          <Button variant="secondary" disabled={loading} onClick={refresh}>
-            Refresh status
+        <h3 id="evil-connectors-slack" className="evil-slack-heading">
+          Slack
+          <Button size="sm" variant="ghost" disabled={loading} onClick={refresh}>
+            {loading && settings ? 'Refreshing…' : 'Refresh status'}
           </Button>
+        </h3>
+        <SettingRow
+          label="Connect a workspace"
+          description="Use one Slack app per bot and workspace. Shared chats have no tools or access to your private chats, memory, files, apps or approvals."
+        >
+          {settings && settings.bots.length > 0 && !adding && (
+            <Button onClick={() => setAdding(true)}>Add workspace</Button>
+          )}
         </SettingRow>
         {error && <Notice>{error}</Notice>}
-        {loading && <Loading />}
-        {settings?.unavailableReason && <Notice>{settings.unavailableReason}</Notice>}
-        {settings &&
-          (!settings.bots.length ? (
-            <Notice kind="info">Create an active bot before adding Slack.</Notice>
-          ) : (
-            !adding && <Button onClick={() => setAdding(true)}>Add Slack installation</Button>
-          ))}
+        {loading && !settings && <Loading />}
+        {settings?.unavailableReason && <Notice>{redact(settings.unavailableReason)}</Notice>}
+        {settings && !settings.bots.length && (
+          <Notice kind="info">Create an active bot before adding Slack.</Notice>
+        )}
       </section>
       {settings &&
         [...(adding ? [undefined] : []), ...items].map((item) => (
           <Installation
-            key={item?.revision ?? 'new'}
+            key={item ? 'slack:' + item.installation : 'new'}
             item={item}
             bots={settings.bots}
             refresh={refresh}
             cancel={() => setAdding(false)}
             update={(saved) => {
+              refresh();
               if (!item) setAdding(false);
               setSettings((current) => {
                 if (!current) return current;
-                const installations = current.installations.filter(
-                  (entry) => entry.revision !== item?.revision,
+                const installations = current.installations.flatMap((entry) =>
+                  entry.provider === 'slack' && entry.installation === item?.installation
+                    ? saved
+                      ? [saved]
+                      : []
+                    : [entry],
                 );
-                return {
-                  ...current,
-                  installations: saved ? [saved, ...installations] : installations,
-                };
+                if (!item && saved) installations.unshift(saved);
+                return { ...current, installations };
               });
             }}
           />
@@ -103,6 +123,62 @@ export function Connectors() {
     </>
   );
 }
+
+function timestamp(ms?: number) {
+  return ms === undefined
+    ? '—'
+    : new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function SlackStatus({ item }: { item: ConnectorSummary }) {
+  const { activity } = item;
+  return (
+    <div className="evil-slack-panel">
+      <div className="evil-slack-heading">
+        <strong>Workspace {item.installation}</strong>
+        <span className="evil-slack-state" data-active={item.available && item.policy.enabled}>
+          {!item.available ? 'Suspended' : item.policy.enabled ? 'Enabled' : 'Disabled'}
+        </span>
+      </div>
+      <p className="field-hint">
+        Slack bot {item.identity ?? '—'} ·{' '}
+        {item.verifiedOwner ? 'Owner ' + item.verifiedOwner : 'Owner not linked'}
+      </p>
+      {activity && (
+        <dl className="evil-slack-activity">
+          <div>
+            <dt>Socket Mode</dt>
+            <dd>{activity.connected ? 'Connected' : 'Disconnected'}</dd>
+          </div>
+          <div>
+            <dt>Last received</dt>
+            <dd>{timestamp(activity.receivedAt)}</dd>
+          </div>
+          <div>
+            <dt>Last reply</dt>
+            <dd>{timestamp(activity.repliedAt)}</dd>
+          </div>
+        </dl>
+      )}
+      {item.unavailableReason && <Notice>{redact(item.unavailableReason)}</Notice>}
+      {(activity?.failure || activity?.failedAt !== undefined) && (
+        <Notice>
+          Last failure{activity.failedAt !== undefined && ' · ' + timestamp(activity.failedAt)}
+          {activity.failure && ': ' + redact(activity.failure)}
+        </Notice>
+      )}
+    </div>
+  );
+}
+
+const emptyPolicy: ConnectorPolicy = {
+  botId: '',
+  enabled: false,
+  mentions: true,
+  directMessages: false,
+  users: [],
+  conversations: [],
+};
 
 function Installation({
   item,
@@ -117,22 +193,34 @@ function Installation({
   cancel(): void;
   update(saved?: ConnectorSummary): void;
 }) {
-  const [policy, setPolicy] = useState<ConnectorPolicy>(
-    item?.policy ?? {
-      botId: '',
-      enabled: false,
-      mentions: true,
-      directMessages: false,
-      users: [],
-      conversations: [],
-    },
-  );
-  const [members, setMembers] = useState(policy.users.join(', '));
+  const [draft, setDraft] = useState<{
+    policy: ConnectorPolicy;
+    members: string;
+    base?: string;
+    selectMembers?: boolean;
+  }>();
+  const policy = draft?.policy ?? item?.policy ?? emptyPolicy;
+  const members = draft?.members ?? policy.users.join(', ');
+  const stale = !!draft && draft.base !== item?.revision;
+  const scope =
+    policy.channels ??
+    (policy.directMessages && !policy.conversations.length ? 'none' : 'selected');
+  const audience = policy.everyone
+    ? 'everyone'
+    : members || draft?.selectMembers
+      ? 'selected'
+      : 'owner';
+  const team = scope === 'joined' && policy.everyone && !policy.mentions && !policy.everyMessage;
+  function setPolicy(next: ConnectorPolicy, users = members, selectMembers = draft?.selectMembers) {
+    setMessage('');
+    setDraft({ policy: next, members: users, selectMembers, base: draft?.base ?? item?.revision });
+  }
   const [channels, setChannels] = useState<Choice[]>();
-  const [link, setLink] = useState<Link>();
-  const [mode, setMode] = useState<'settings' | 'tokens' | 'disconnect'>(
-    item ? 'settings' : 'tokens',
-  );
+  const [pendingLink, setLink] = useState<Link & { revision: string }>();
+  const link = pendingLink?.revision === item?.revision ? pendingLink : undefined;
+  const [action, setAction] = useState<{ mode: 'tokens' | 'disconnect'; revision: string }>();
+  const mode = !item ? 'tokens' : (action?.mode ?? 'settings');
+  const changed = !!action && action.revision !== item?.revision;
   const [inspected, setInspected] = useState<Identity>();
   const botToken = useRef<HTMLInputElement>(null);
   const appToken = useRef<HTMLInputElement>(null);
@@ -140,12 +228,12 @@ function Installation({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const target = { installation: item?.installation, revision: item?.revision };
-  const validBot = bots.some((bot) => bot.id === policy.botId);
+  const validBot = bots.find((bot) => bot.id === policy.botId);
   useEffect(() => {
-    if (!link) return;
-    const timer = window.setTimeout(() => setLink(undefined), link.expiresInSeconds * 1000);
+    if (!pendingLink) return;
+    const timer = window.setTimeout(() => setLink(undefined), pendingLink.expiresInSeconds * 1000);
     return () => window.clearTimeout(timer);
-  }, [link]);
+  }, [pendingLink]);
   async function run(action: string, task: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -175,6 +263,10 @@ function Installation({
           policy: next,
         }),
       });
+      setDraft(undefined);
+      setInspected(undefined);
+      setAction(undefined);
+      setMessage(tokens ? 'Tokens saved. Replies are disabled.' : 'Settings saved.');
       update(saved);
     });
   }
@@ -183,17 +275,31 @@ function Installation({
     if (!choices.has(id)) choices.set(id, channels ? 'No longer joined' : 'Selected channel');
   return (
     <section className="account-region" aria-busy={busy} data-analytics-private>
-      <h3>{item ? 'Slack workspace ' + item.installation : 'New Slack installation'}</h3>
-      {item && (
-        <SettingRow
-          label={item.identity ? 'Slack bot ' + item.identity : 'Slack bot'}
-          description={
-            item.unavailableReason ??
-            (item.verifiedOwner ? 'Linked owner: ' + item.verifiedOwner : 'Owner not linked')
-          }
-        >
-          {!item.available ? 'Suspended' : item.policy.enabled ? 'Enabled' : 'Disabled'}
-        </SettingRow>
+      <h3>
+        {item
+          ? (bots.find((bot) => bot.id === item.policy.botId)?.name ?? 'Slack workspace')
+          : 'New Slack workspace'}
+      </h3>
+      {item && <SlackStatus item={item} />}
+      {item?.verifiedOwner &&
+        mode === 'settings' &&
+        (draft ? (
+          <Notice kind="info">
+            Save or discard access changes before reviewing the reply rule.
+          </Notice>
+        ) : (
+          <SlackRule item={item} />
+        ))}
+      {changed && (
+        <Notice>Workspace settings changed. Cancel and review them before continuing.</Notice>
+      )}
+      {stale && (
+        <Notice>
+          Saved settings changed. Review your edits before reloading.{' '}
+          <Button variant="secondary" size="sm" onClick={() => setDraft(undefined)}>
+            Discard edits and reload
+          </Button>
+        </Notice>
       )}
       {(!item || mode === 'settings') && (
         <SettingRow
@@ -210,6 +316,9 @@ function Installation({
           />
         </SettingRow>
       )}
+      {!item && validBot && (
+        <SlackManifest key={validBot.id + ':' + validBot.name} name={validBot.name} />
+      )}
       {mode === 'tokens' && (
         <>
           {item && (
@@ -218,26 +327,40 @@ function Installation({
               the owner again when tokens change.
             </Notice>
           )}
-          <Field label="Bot token">
-            <Input
-              ref={botToken}
-              type="password"
-              autoComplete="off"
-              placeholder="xoxb-…"
-              disabled={busy}
-              onChange={() => setInspected(undefined)}
-            />
-          </Field>
-          <Field label="App token">
-            <Input
-              ref={appToken}
-              type="password"
-              autoComplete="off"
-              placeholder="xapp-…"
-              disabled={busy}
-              onChange={() => setInspected(undefined)}
-            />
-          </Field>
+          {(item || validBot) && (
+            <>
+              <h4 className="evil-slack-section">
+                {item ? 'Replace credentials' : 'Install the app and add tokens'}
+              </h4>
+              <p className="field-hint">
+                Install to your workspace under OAuth &amp; Permissions. In Basic Information,
+                generate an app-level token with <code>connections:write</code>. Keep both tokens
+                out of chat.
+              </p>
+              <div className="evil-slack-fields">
+                <Field label="Bot user OAuth token">
+                  <Input
+                    ref={botToken}
+                    type="password"
+                    autoComplete="off"
+                    placeholder="xoxb-…"
+                    disabled={busy}
+                    onChange={() => setInspected(undefined)}
+                  />
+                </Field>
+                <Field label="App-level token">
+                  <Input
+                    ref={appToken}
+                    type="password"
+                    autoComplete="off"
+                    placeholder="xapp-…"
+                    disabled={busy}
+                    onChange={() => setInspected(undefined)}
+                  />
+                </Field>
+              </div>
+            </>
+          )}
           {inspected && (
             <Notice kind="success">
               Workspace {inspected.installation} · Slack bot {inspected.identity}
@@ -250,33 +373,37 @@ function Installation({
               onClick={() => {
                 setError('');
                 setInspected(undefined);
-                if (item) setMode('settings');
+                if (item) setAction(undefined);
                 else cancel();
               }}
             >
               Cancel
             </Button>
-            {inspected ? (
-              <Button disabled={busy || (!item && !validBot)} onClick={save}>
-                {item ? 'Rotate tokens' : 'Add disabled'}
-              </Button>
-            ) : (
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  void run('inspect Slack tokens', async () => {
-                    const result = await post<Identity>(slack + '/inspect', {
-                      credentials: credentials(),
-                    });
-                    if (item && result.installation !== item.installation)
-                      throw new Error('These tokens belong to another workspace.');
-                    setInspected({ installation: result.installation, identity: result.identity });
-                  })
-                }
-              >
-                Test tokens
-              </Button>
-            )}
+            {(item || validBot) &&
+              (inspected ? (
+                <Button disabled={busy || changed || (!item && !validBot)} onClick={save}>
+                  {item ? 'Rotate tokens' : 'Save with replies off'}
+                </Button>
+              ) : (
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void run('inspect Slack tokens', async () => {
+                      const result = await post<Identity>(slack + '/inspect', {
+                        credentials: credentials(),
+                      });
+                      if (item && result.installation !== item.installation)
+                        throw new Error('These tokens belong to another workspace.');
+                      setInspected({
+                        installation: result.installation,
+                        identity: result.identity,
+                      });
+                    })
+                  }
+                >
+                  Test tokens
+                </Button>
+              ))}
           </div>
         </>
       )}
@@ -284,14 +411,21 @@ function Installation({
         <>
           <SettingRow
             label="Owner verification"
-            description="Link your Slack account before enabling replies."
+            description={
+              item.verifiedOwner
+                ? 'Slack account linked.'
+                : 'Link your Slack account before enabling replies.'
+            }
           >
             <Button
               variant="secondary"
               disabled={busy || !item.available}
               onClick={() =>
                 void run('generate owner code', async () =>
-                  setLink(await post<Link>(slack + '/link', target)),
+                  setLink({
+                    ...(await post<Link>(slack + '/link', target)),
+                    revision: item.revision,
+                  }),
                 )
               }
             >
@@ -302,7 +436,7 @@ function Installation({
             <>
               <Field
                 label="Private owner code"
-                hint="Send only this code in a DM to the Slack bot within 10 minutes. Never share it in a channel. Check status before editing access."
+                hint="Send only this code in a DM to the Slack bot within 10 minutes. Never share it in a channel. Status updates automatically."
               >
                 <Input
                   readOnly
@@ -316,80 +450,210 @@ function Installation({
               </Button>
             </>
           )}
+          <h4 className="evil-slack-section">Channel access</h4>
+          {!team && item.verifiedOwner && (
+            <SettingRow
+              label="Team bot"
+              description="Enable mentions and follow-ups for everyone in current and future joined channels. DMs stay separate."
+            >
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  setPolicy(
+                    {
+                      ...policy,
+                      channels: 'joined',
+                      conversations: [],
+                      everyone: true,
+                      mentions: false,
+                      everyMessage: false,
+                      enabled: policy.enabled || !!(item.verifiedOwner && item.available),
+                    },
+                    policy.directMessages ? members : '',
+                  )
+                }
+              >
+                Use team preset
+              </Button>
+            </SettingRow>
+          )}
           <SettingRow
-            label="Joined channels"
-            description="Only selected channels are allowed. Start each thread with a direct mention."
+            label="Channels"
+            description={
+              scope === 'joined'
+                ? 'Invite the bot in Slack. Includes new public and private channels automatically.'
+                : scope === 'selected'
+                  ? 'Invite the bot in Slack, then select channels below.'
+                  : 'Channel messages are ignored.'
+            }
           >
-            <Button
-              variant="secondary"
+            <Select
+              aria-label="Channels"
               disabled={busy}
-              onClick={() =>
-                void run('load joined channels', async () =>
-                  setChannels(
-                    (
-                      await post<{ conversations: Choice[] }>(slack + '/conversations', {
-                        installation: item.installation,
-                      })
-                    ).conversations,
-                  ),
+              options={
+                [
+                  { value: 'joined', label: 'All joined channels' },
+                  { value: 'selected', label: 'Selected channels' },
+                  { value: 'none', label: 'DMs only' },
+                ] as const
+              }
+              value={scope}
+              onValueChange={(channels) =>
+                setPolicy(
+                  {
+                    ...policy,
+                    channels,
+                    conversations: [],
+                    ...(channels === 'none'
+                      ? { directMessages: true, everyone: false, everyMessage: false }
+                      : {}),
+                  },
+                  policy.everyone && !policy.directMessages ? '' : members,
                 )
               }
-            >
-              {channels ? 'Refresh channels' : 'Load channels'}
-            </Button>
+            />
           </SettingRow>
-          {channels?.length === 0 && (
-            <Notice kind="info">Invite the app to a channel, then refresh channels.</Notice>
+          {scope === 'selected' && (
+            <>
+              <SettingRow label="Joined channels">
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void run('load joined channels', async () =>
+                      setChannels(
+                        (
+                          await post<{ conversations: Choice[] }>(slack + '/conversations', {
+                            installation: item.installation,
+                          })
+                        ).conversations,
+                      ),
+                    )
+                  }
+                >
+                  {channels ? 'Refresh channels' : 'Load channels'}
+                </Button>
+              </SettingRow>
+              {channels?.length === 0 && (
+                <Notice kind="info">Invite the app to a channel, then refresh channels.</Notice>
+              )}
+              {[...choices].map(([id, name]) => (
+                <SettingRow compact key={id} label={name} description={id}>
+                  <Checkbox
+                    aria-label={name + ' ' + id}
+                    disabled={busy}
+                    checked={policy.conversations.includes(id)}
+                    onCheckedChange={(checked) =>
+                      setPolicy({
+                        ...policy,
+                        conversations: checked
+                          ? [...policy.conversations, id]
+                          : policy.conversations.filter((value) => value !== id),
+                      })
+                    }
+                  />
+                </SettingRow>
+              ))}
+            </>
           )}
-          {[...choices].map(([id, name]) => (
-            <SettingRow compact key={id} label={name} description={id}>
-              <Checkbox
-                aria-label={name + ' ' + id}
-                disabled={busy}
-                checked={policy.conversations.includes(id)}
-                onCheckedChange={(checked) =>
-                  setPolicy({
-                    ...policy,
-                    conversations: checked
-                      ? [...policy.conversations, id]
-                      : policy.conversations.filter((value) => value !== id),
-                  })
+          {scope !== 'none' && (
+            <>
+              <SettingRow
+                label="Who can interact"
+                description="Everyone in the channel can see replies."
+              >
+                <Select
+                  aria-label="Who can interact"
+                  disabled={busy}
+                  options={
+                    [
+                      { value: 'owner', label: 'Only me' },
+                      { value: 'selected', label: 'Selected members' },
+                      { value: 'everyone', label: 'Everyone in channel' },
+                    ] as const
+                  }
+                  value={audience}
+                  onValueChange={(value) =>
+                    setPolicy(
+                      { ...policy, everyone: value === 'everyone' },
+                      value === 'owner' || (value === 'everyone' && !policy.directMessages)
+                        ? ''
+                        : members,
+                      value === 'selected',
+                    )
+                  }
+                />
+              </SettingRow>
+              <SettingRow
+                label="Respond to"
+                description={
+                  policy.everyMessage
+                    ? 'Every eligible human message can trigger a paid model call, even without a mention.'
+                    : policy.mentions
+                      ? 'Mention the bot on every turn.'
+                      : 'Mention to start. Continue without a mention after only this bot has replied.'
                 }
+              >
+                <Select
+                  aria-label="Respond to"
+                  disabled={busy}
+                  options={
+                    [
+                      { value: 'mentions', label: 'Mentions only' },
+                      { value: 'threads', label: 'Mentions + follow-ups' },
+                      { value: 'all', label: 'Every message' },
+                    ] as const
+                  }
+                  value={policy.everyMessage ? 'all' : policy.mentions ? 'mentions' : 'threads'}
+                  onValueChange={(value) =>
+                    setPolicy({
+                      ...policy,
+                      mentions: value === 'mentions',
+                      everyMessage: value === 'all',
+                    })
+                  }
+                />
+              </SettingRow>
+              <SettingRow
+                label="Direct messages"
+                description="Only you and explicitly listed members can DM the bot."
+              >
+                <Switch
+                  aria-label="Direct messages"
+                  disabled={busy}
+                  checked={policy.directMessages}
+                  onCheckedChange={(directMessages) =>
+                    setPolicy(
+                      { ...policy, channels: scope, directMessages },
+                      policy.everyone && !directMessages ? '' : members,
+                    )
+                  }
+                />
+              </SettingRow>
+            </>
+          )}
+          {(scope === 'none' ||
+            audience === 'selected' ||
+            (policy.everyone && policy.directMessages)) && (
+            <Field
+              label={
+                scope === 'none' || policy.everyone
+                  ? 'Additional DM member IDs'
+                  : 'Allowed Slack member IDs'
+              }
+              hint="Separate IDs with commas or spaces. The linked owner is always included."
+            >
+              <Input
+                disabled={busy}
+                value={members}
+                onChange={(event) => setPolicy(policy, event.target.value)}
               />
-            </SettingRow>
-          ))}
-          <Field
-            label="Allowed Slack member IDs"
-            hint="Separate IDs with commas or spaces. The linked owner is always included."
-          >
-            <Input
-              disabled={busy}
-              value={members}
-              onChange={(event) => setMembers(event.target.value)}
-            />
-          </Field>
-          <SettingRow
-            label="Require a mention every turn"
-            description="Otherwise, allowed members can continue an active thread without a mention when only one bot has replied."
-          >
-            <Switch
-              aria-label="Require a mention every turn"
-              disabled={busy}
-              checked={policy.mentions}
-              onCheckedChange={(mentions) => setPolicy({ ...policy, mentions })}
-            />
-          </SettingRow>
-          <SettingRow label="Direct messages" description="Allow listed members to DM the bot.">
-            <Switch
-              aria-label="Direct messages"
-              disabled={busy}
-              checked={policy.directMessages}
-              onCheckedChange={(directMessages) => setPolicy({ ...policy, directMessages })}
-            />
-          </SettingRow>
+            </Field>
+          )}
           <SettingRow
             label="Enabled"
-            description="Save to apply these settings. Saving invalidates any pending owner code."
+            description="Replies also require an owner rule. Saving resets conversation histories and cancels pending owner codes."
           >
             <Switch
               aria-label="Enabled"
@@ -399,6 +663,11 @@ function Installation({
             />
           </SettingRow>
           <div className="dialog-actions">
+            {draft && !stale && (
+              <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>
+                Discard edits
+              </Button>
+            )}
             <Button
               variant="secondary"
               disabled={busy}
@@ -413,23 +682,35 @@ function Installation({
             </Button>
             <Button
               disabled={
-                busy || !validBot || (policy.enabled && (!item.available || !item.verifiedOwner))
+                busy ||
+                !draft ||
+                stale ||
+                !validBot ||
+                (policy.enabled && (!item.available || !item.verifiedOwner))
               }
               onClick={save}
             >
-              Save settings
+              {policy.enabled && !item.policy.enabled ? 'Save and enable' : 'Save settings'}
             </Button>
           </div>
-          <SettingRow label="Credentials">
-            <Button variant="secondary" disabled={busy} onClick={() => setMode('tokens')}>
+          <div className="evil-slack-actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || !!draft}
+              onClick={() => setAction({ mode: 'tokens', revision: item.revision })}
+            >
               Rotate tokens
             </Button>
-          </SettingRow>
-          <SettingRow label="Remove installation">
-            <Button variant="ghost" disabled={busy} onClick={() => setMode('disconnect')}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setAction({ mode: 'disconnect', revision: item.revision })}
+            >
               Disconnect
             </Button>
-          </SettingRow>
+          </div>
         </>
       )}
       {mode === 'disconnect' && (
@@ -438,12 +719,12 @@ function Installation({
             Disconnect this workspace and remove its saved tokens, owner link and access settings?
           </Notice>
           <div className="dialog-actions">
-            <Button variant="secondary" disabled={busy} onClick={() => setMode('settings')}>
+            <Button variant="secondary" disabled={busy} onClick={() => setAction(undefined)}>
               Cancel
             </Button>
             <Button
               variant="destructive"
-              disabled={busy}
+              disabled={busy || changed}
               onClick={() =>
                 void run('disconnect Slack', async () => {
                   await api(slack, { method: 'DELETE', body: JSON.stringify(target) });

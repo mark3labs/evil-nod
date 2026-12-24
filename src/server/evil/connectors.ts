@@ -7,7 +7,11 @@ import {
   ConnectorSetupError,
   type ConnectorSetupProvider,
 } from '../../ports/evil/connector-setup.ts';
-import { connectorPolicy, type ConnectorSummary } from '../../shared/evil/connectors.ts';
+import {
+  connectorPolicy,
+  type ConnectorActivity,
+  type ConnectorSummary,
+} from '../../shared/evil/connectors.ts';
 import { transaction } from '../transaction.ts';
 import { openVaultValue, sealVaultValue } from '../vault-crypto.ts';
 
@@ -35,15 +39,16 @@ type Row = {
 const unavailableReason = 'Shared connector runtime is not ready.';
 const failure = (message: string, statusCode: number) =>
   Object.assign(new Error(message), { statusCode });
+type RuntimeOptions = {
+  runtimeReady?: boolean;
+  status?(provider: string, installation: string, revision: string): ConnectorActivity | undefined;
+};
 export function createConnectorSettings(
   pool: Pool,
   owner: string,
   keyStore: CredentialKeyStore,
   providers: readonly ConnectorSetupProvider[],
-  options: {
-    runtimeReady?: boolean;
-    status?(provider: string, installation: string): string | undefined;
-  } = {},
+  options: RuntimeOptions = {},
 ) {
   const adapter = (provider: string) => {
     const matches = providers.filter((p) => p.id === provider);
@@ -92,9 +97,10 @@ export function createConnectorSettings(
     policy: connectorPolicy.parse(row.policy),
     verifiedOwner: row.verified_owner,
     available: options.runtimeReady === true,
-    unavailableReason: options.runtimeReady
-      ? (options.status?.(row.provider, row.installation) ?? null)
-      : unavailableReason,
+    ...(options.status && {
+      activity: options.status(row.provider, row.installation, row.revision),
+    }),
+    unavailableReason: options.runtimeReady ? null : unavailableReason,
   });
   return {
     async resolve(client: PoolClient, provider: string, installation: string, identity: string) {
@@ -118,6 +124,9 @@ export function createConnectorSettings(
         conversations: policy.conversations,
         directMessages: policy.directMessages,
         strictMentions: policy.mentions,
+        allJoined: policy.channels === 'joined',
+        everyone: policy.everyone,
+        everyMessage: policy.everyMessage,
       };
     },
     async inspect(provider: string, input: Record<string, string>) {
@@ -146,6 +155,13 @@ export function createConnectorSettings(
     },
     async save(provider: string, input: z.infer<typeof save>) {
       const value = save.parse(input);
+      const { channels, conversations, everyMessage, mentions, everyone } = value.policy;
+      if (
+        ((channels === 'joined' || channels === 'none') && conversations.length) ||
+        (channels === 'none' && (everyone || everyMessage)) ||
+        (everyMessage && mentions)
+      )
+        throw failure('Conflicting channel access or reply settings.', 400);
       if (value.policy.enabled && !options.runtimeReady) throw failure(unavailableReason, 503);
       if (
         new Set(value.policy.users).size !== value.policy.users.length ||
@@ -360,10 +376,7 @@ export async function registerConnectors(
   owner: string,
   keyStore: CredentialKeyStore,
   providers: readonly ConnectorSetupProvider[],
-  options: {
-    runtimeReady?: boolean;
-    status?(provider: string, installation: string): string | undefined;
-  } = {},
+  options: RuntimeOptions = {},
 ) {
   const store = createConnectorSettings(pool, owner, keyStore, providers, options);
   await store.initialize();

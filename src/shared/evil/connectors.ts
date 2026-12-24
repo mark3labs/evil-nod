@@ -7,9 +7,20 @@ export const connectorPolicy = z.strictObject({
   users: z.array(id).max(500),
   directMessages: z.boolean(),
   mentions: z.boolean(),
+  channels: z.enum(['joined', 'selected', 'none']).optional(),
+  everyone: z.boolean().optional(),
+  everyMessage: z.boolean().optional(),
 });
 export type ConnectorPolicy = z.infer<typeof connectorPolicy>;
+export type ConnectorActivity = {
+  connected: boolean;
+  receivedAt?: number;
+  repliedAt?: number;
+  failedAt?: number;
+  failure?: string;
+};
 export type ConnectorSummary = {
+  activity?: ConnectorActivity;
   provider: string;
   installation: string;
   identity: string | null;

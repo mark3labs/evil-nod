@@ -1,0 +1,80 @@
+.evil-slack-heading,
+.evil-slack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.evil-slack-heading {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.evil-slack-panel {
+  padding: 12px 16px;
+  margin: 12px 0 16px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.evil-slack-panel > .setting-row {
+  padding: 0 0 8px;
+  min-height: 0;
+}
+.evil-slack-panel summary {
+  cursor: pointer;
+  color: var(--link);
+  font-weight: 500;
+  padding: 4px 0;
+}
+.evil-slack-panel pre {
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--color-bg-subtle);
+  border-radius: 8px;
+  user-select: all;
+  font-size: 12px;
+}
+.evil-slack-state {
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.evil-slack-state[data-active='true'] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.evil-slack-activity {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 10px;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-secondary);
+}
+.evil-slack-activity dt {
+  color: var(--color-text-tertiary);
+}
+.evil-slack-activity dd {
+  margin: 2px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.evil-slack-section {
+  margin: 20px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.evil-slack-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.evil-slack-actions {
+  margin-top: 16px;
+}
