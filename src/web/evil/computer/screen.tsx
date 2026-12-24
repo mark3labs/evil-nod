@@ -34,6 +34,7 @@ export function Screen({
       current = controller;
       const { signal } = controller;
       try {
+        const requestedAt = performance.now();
         const response = await apiResponse('/api/evil/computer/screen?' + query, {
           cache: 'no-store',
           signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
@@ -54,7 +55,7 @@ export function Screen({
         }
         const captured = Date.parse(response.headers.get('X-Screen-Captured-At') ?? '');
         const serverTime = Date.parse(response.headers.get('Date') ?? '');
-        const at = performance.now() - Math.max(0, serverTime - captured);
+        const at = requestedAt - Math.max(0, serverTime - captured);
         const blob = await response.blob();
         if (signal.aborted) return;
         if (!Number.isFinite(at) || performance.now() - at > 10000 || blob.type !== 'image/png')
