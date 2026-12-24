@@ -1,0 +1,301 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { transaction } from '../transaction.ts';
+
+import {
+  gatewayIngress,
+  type GatewayIngress,
+  type GatewayBinding,
+} from '../../shared/evil/gateway.ts';
+
+type TranscriptEntry = { role: 'external' | 'assistant'; text: string };
+type Message = {
+  id: string;
+  sessionId: string;
+  nod: string;
+  provider: string;
+  event: GatewayIngress;
+  generation: string;
+  revision: string;
+};
+
+function allowed(binding: GatewayBinding, event: GatewayIngress) {
+  return (
+    binding.enabled &&
+    binding.users.includes(event.sender) &&
+    (event.kind === 'direct'
+      ? binding.directMessages === true
+      : binding.conversations.includes(event.conversation) &&
+        (event.targets.includes(event.identity) || binding.strictMentions === false))
+  );
+}
+
+export function createGatewayStore(
+  pool: Pool,
+  owner: string,
+  resolve?: (
+    client: PoolClient,
+    provider: string,
+    installation: string,
+    identity: string,
+  ) => Promise<GatewayBinding | undefined>,
+) {
+  async function binding(
+    client: PoolClient,
+    provider: string,
+    installation: string,
+    identity: string,
+  ) {
+    if (resolve) return resolve(client, provider, installation, identity);
+    const result = await client.query<GatewayBinding>(
+      `SELECT provider,installation,identity,nod,generation,enabled,users,conversations,revision
+       FROM evil_gateway_bindings WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND identity=$4 FOR SHARE`,
+      [owner, provider, installation, identity],
+    );
+    return result.rows[0];
+  }
+
+  async function active(client: PoolClient, nod: string) {
+    const result = await client.query(
+      'SELECT 1 FROM bots WHERE owner_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE',
+      [owner, nod],
+    );
+    return !!result.rowCount;
+  }
+
+  return {
+    async initialize() {
+      await pool.query(`CREATE TABLE IF NOT EXISTS evil_gateway_bindings (
+        owner_id text NOT NULL, provider text NOT NULL, installation text NOT NULL, identity text NOT NULL,
+        nod uuid NOT NULL, generation uuid NOT NULL, enabled boolean NOT NULL, users text[] NOT NULL,
+        conversations text[] NOT NULL, revision uuid NOT NULL,
+        PRIMARY KEY(owner_id,provider,installation,identity)
+      ); CREATE TABLE IF NOT EXISTS evil_gateway_sessions (
+        owner_id text NOT NULL, scope text NOT NULL, id uuid NOT NULL,
+        PRIMARY KEY(owner_id,scope), UNIQUE(owner_id,id)
+      ); CREATE TABLE IF NOT EXISTS evil_gateway_messages (
+        owner_id text NOT NULL, id uuid NOT NULL, session_id uuid NOT NULL, nod uuid NOT NULL,
+        provider text NOT NULL, installation text NOT NULL, identity text NOT NULL, conversation text NOT NULL,
+        message_id text NOT NULL, generation uuid NOT NULL, revision uuid NOT NULL, event jsonb NOT NULL,
+        status text NOT NULL CHECK(status IN ('pending','attempting','delivered')),
+        PRIMARY KEY(owner_id,id), UNIQUE(owner_id,provider,installation,identity,conversation,message_id)
+      ); CREATE TABLE IF NOT EXISTS evil_gateway_transcript (
+        owner_id text NOT NULL, session_id uuid NOT NULL, message_id uuid NOT NULL,
+        role text NOT NULL CHECK(role IN ('external','assistant')), text text NOT NULL,
+        sequence bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY(owner_id,sequence),
+        UNIQUE(owner_id,message_id,role)
+      ); CREATE INDEX IF NOT EXISTS evil_gateway_transcript_session ON evil_gateway_transcript(owner_id,session_id,sequence)`);
+    },
+
+    async putBinding(
+      input: Omit<GatewayBinding, 'generation' | 'revision'>,
+    ): Promise<GatewayBinding> {
+      if (
+        !input.provider ||
+        !input.installation ||
+        !input.identity ||
+        !input.nod ||
+        typeof input.enabled !== 'boolean' ||
+        !Array.isArray(input.users) ||
+        !input.users.every((v) => typeof v === 'string' && !!v) ||
+        !Array.isArray(input.conversations) ||
+        !input.conversations.every((v) => typeof v === 'string' && !!v)
+      )
+        throw new Error('Invalid gateway binding.');
+      return transaction(async (client) => {
+        const result = { ...input, generation: randomUUID(), revision: randomUUID() };
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          JSON.stringify([owner, input.provider, input.installation, input.identity]),
+        ]);
+        if (!(await active(client, input.nod)))
+          throw new Error('Gateway binding requires an active bot belonging to this owner.');
+        await client.query(
+          `INSERT INTO evil_gateway_bindings(owner_id,provider,installation,identity,nod,generation,enabled,users,conversations,revision)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           ON CONFLICT(owner_id,provider,installation,identity) DO UPDATE SET
+           nod=excluded.nod,generation=excluded.generation,enabled=excluded.enabled,users=excluded.users,
+           conversations=excluded.conversations,revision=excluded.revision`,
+          [
+            owner,
+            input.provider,
+            input.installation,
+            input.identity,
+            input.nod,
+            result.generation,
+            input.enabled,
+            input.users,
+            input.conversations,
+            result.revision,
+          ],
+        );
+        return result;
+      }, pool);
+    },
+
+    async intake(
+      provider: string,
+      event: GatewayIngress,
+      enqueue: (
+        client: PoolClient,
+        work: { id: string; sessionId: string; nod: string },
+      ) => Promise<void>,
+      revision?: string,
+    ): Promise<'accepted' | 'duplicate' | 'denied'> {
+      if (typeof provider !== 'string' || !provider || !gatewayIngress.safeParse(event).success)
+        return 'denied';
+      return transaction(async (client) => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          JSON.stringify([owner, provider, event.installation, event.identity]),
+        ]);
+        const current = await binding(client, provider, event.installation, event.identity);
+        if (
+          !current ||
+          (revision && current.revision !== revision) ||
+          !allowed(current, event) ||
+          !(await active(client, current.nod))
+        )
+          return 'denied';
+        const existing = await client.query(
+          `SELECT 1 FROM evil_gateway_messages WHERE owner_id=$1 AND provider=$2 AND installation=$3
+           AND identity=$4 AND conversation=$5 AND message_id=$6`,
+          [
+            owner,
+            provider,
+            event.installation,
+            event.identity,
+            event.conversation,
+            event.messageId,
+          ],
+        );
+        if (existing.rowCount) return 'duplicate';
+        const scope = JSON.stringify([
+          provider,
+          event.installation,
+          event.identity,
+          current.nod,
+          current.generation,
+          event.kind,
+          event.conversation,
+          event.thread,
+          event.kind === 'direct' ? event.sender : null,
+        ]);
+        if (event.kind === 'shared' && !event.targets.length) {
+          const roots = await client.query<{ identity: string }>(
+            `SELECT DISTINCT identity FROM evil_gateway_messages WHERE owner_id=$1 AND provider=$2 AND conversation=$3 AND event->>'thread'=$4 AND status='delivered' AND event->>'kind'='shared' AND COALESCE(event->>'network',installation)=$5`,
+            [
+              owner,
+              provider,
+              event.conversation,
+              event.thread,
+              event.network ?? event.installation,
+            ],
+          );
+          if (roots.rows.length !== 1 || roots.rows[0].identity !== event.identity) return 'denied';
+          const active = await client.query(
+            'SELECT 1 FROM evil_gateway_sessions s JOIN evil_gateway_transcript t ON s.owner_id=t.owner_id AND s.id=t.session_id WHERE s.owner_id=$1 AND s.scope=$2 LIMIT 1',
+            [owner, scope],
+          );
+          if (!active.rowCount) return 'denied';
+        }
+        const session = await client.query<{ id: string }>(
+          `INSERT INTO evil_gateway_sessions(owner_id,scope,id) VALUES($1,$2,$3)
+           ON CONFLICT(owner_id,scope) DO UPDATE SET scope=excluded.scope RETURNING id`,
+          [owner, scope, randomUUID()],
+        );
+        const work = { id: randomUUID(), sessionId: session.rows[0].id, nod: current.nod };
+        await client.query(
+          `INSERT INTO evil_gateway_messages(owner_id,id,session_id,nod,provider,installation,identity,conversation,
+           message_id,generation,revision,event,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending')`,
+          [
+            owner,
+            work.id,
+            work.sessionId,
+            work.nod,
+            provider,
+            event.installation,
+            event.identity,
+            event.conversation,
+            event.messageId,
+            current.generation,
+            current.revision,
+            JSON.stringify(event),
+          ],
+        );
+        await enqueue(client, work);
+        return 'accepted';
+      }, pool);
+    },
+
+    async load(
+      client: PoolClient,
+      id: string,
+      sessionId: string,
+      nod: string,
+      status: 'pending' | 'attempting',
+    ) {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        JSON.stringify([owner, sessionId]),
+      ]);
+      const result = await client.query<Message>(
+        `SELECT id,session_id AS "sessionId",nod,provider,event,generation,revision FROM evil_gateway_messages
+         WHERE owner_id=$1 AND id=$2 AND session_id=$3 AND nod=$4 AND status=$5 FOR UPDATE`,
+        [owner, id, sessionId, nod, status],
+      );
+      const message = result.rows[0];
+      if (!message || !gatewayIngress.safeParse(message.event).success) return null;
+      const current = await binding(
+        client,
+        message.provider,
+        message.event.installation,
+        message.event.identity,
+      );
+      if (
+        !current ||
+        current.nod !== nod ||
+        current.generation !== message.generation ||
+        current.revision !== message.revision ||
+        !allowed(current, message.event) ||
+        !(await active(client, nod))
+      )
+        return null;
+      const transcript = await client.query<TranscriptEntry>(
+        'SELECT role,text FROM (SELECT role,text,sequence FROM evil_gateway_transcript WHERE owner_id=$1 AND session_id=$2 ORDER BY sequence DESC LIMIT 30) recent ORDER BY sequence',
+        [owner, sessionId],
+      );
+      return {
+        id,
+        sessionId,
+        nod,
+        provider: message.provider,
+        revision: message.revision,
+        event: message.event,
+        transcript: transcript.rows,
+      };
+    },
+
+    async markAttempt(client: PoolClient, id: string) {
+      const result = await client.query(
+        "UPDATE evil_gateway_messages SET status='attempting' WHERE owner_id=$1 AND id=$2 AND status='pending'",
+        [owner, id],
+      );
+      return result.rowCount === 1;
+    },
+
+    async finish(client: PoolClient, id: string, text: string) {
+      const result = await client.query<{ sessionId: string; event: GatewayIngress }>(
+        `UPDATE evil_gateway_messages SET status='delivered' WHERE owner_id=$1 AND id=$2 AND status='attempting'
+         RETURNING session_id AS "sessionId",event`,
+        [owner, id],
+      );
+      const message = result.rows[0];
+      if (!message) throw new Error('Gateway message is not attempting.');
+      await client.query(
+        `INSERT INTO evil_gateway_transcript(owner_id,session_id,message_id,role,text)
+         VALUES($1,$2,$3,'external',$4),($1,$2,$3,'assistant',$5)`,
+        [owner, message.sessionId, id, message.event.text, text],
+      );
+    },
+  };
+}
+
+export type GatewayStore = ReturnType<typeof createGatewayStore>;

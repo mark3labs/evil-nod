@@ -67,6 +67,7 @@ import type { ReplyDelivery, Turn } from './turn.ts';
 import type { ExecutionScope, WorkspaceCommandRecord } from '../shared/execution.ts';
 import type { MemoryBrief } from '../ports/memory-recall.ts';
 import { delimit } from './untrusted.ts';
+import { sharedTurn } from './evil/shared-turn.ts';
 
 const imageBytes = (5 * 1024 * 1024 * 3) / 4;
 const invalidToolCall =
@@ -463,8 +464,37 @@ export function createAgentRuntime(dependencies: {
     threadIdentity(input.threadId);
     if (activeTurns.has(input.turnId)) throw new Error('This turn is already active.');
     const lifecycle = new AbortController();
-    const context = { ...input, signal: AbortSignal.any([input.signal, lifecycle.signal]) };
-    const { signal, threadId } = context;
+    const signal = AbortSignal.any([input.signal, lifecycle.signal]);
+    const context: RuntimeContext = input.sharedConversation
+      ? {
+          sharedConversation: true,
+          model: input.model,
+          threadId: input.threadId,
+          sessionId: input.sessionId,
+          turnId: input.turnId,
+          prompt: input.prompt,
+          history: input.history.slice(-30).map(({ role, text }) => ({ role, text })),
+          attachments: [],
+          workspacePath: '/',
+          signal,
+          reply: (text) => input.reply(text),
+          emit: async () => {},
+          delta: () => {},
+          publish: async () => {
+            throw new Error('Unavailable in shared conversations.');
+          },
+          requestCredential: async () => {
+            throw new Error('Unavailable in shared conversations.');
+          },
+          integration: async () => {
+            throw new Error('Unavailable in shared conversations.');
+          },
+          manage: async () => {
+            throw new Error('Unavailable in shared conversations.');
+          },
+        }
+      : { ...input, signal };
+    const { threadId } = context;
     const sessionId = threadIdentity(context.sessionId);
     const browserId = sessionId;
     const execution: ExecutionScope = {
@@ -579,6 +609,35 @@ export function createAgentRuntime(dependencies: {
     };
     activeTurns.set(context.turnId, { abort, done });
     signal.addEventListener('abort', abort, { once: true });
+
+    if (context.sharedConversation) {
+      try {
+        return await sharedTurn({
+          agent,
+          model: context.model,
+          execution,
+          prompt: context.prompt,
+          history: context.history,
+          signal,
+          reply: (text) => context.reply(text),
+          opened: (opened) => {
+            session = opened;
+          },
+          onEvent: countUsage,
+          redactError: dependencies.redactError ?? String,
+          withExecution: dependencies.withExecution,
+        });
+      } finally {
+        stopped = true;
+        signal.removeEventListener('abort', abort);
+        try {
+          await session?.dispose();
+        } finally {
+          activeTurns.delete(context.turnId);
+          finished();
+        }
+      }
+    }
 
     const coordinator = !context.taskContext && !context.background && !context.proactivity;
     let finalText = '';

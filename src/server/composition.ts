@@ -1,3 +1,7 @@
+import { SlackAdapter, SlackSetupProvider } from '../providers/evil/slack.ts';
+import { registerConnectors } from './evil/connectors.ts';
+import { createGatewayManager } from './evil/gateway-manager.ts';
+import { createGatewayRuntime } from './evil/gateway-runtime.ts';
 import { homedir } from 'node:os';
 import { createPermissionCatalog } from './evil/catalog.ts';
 import { permissionReview } from './evil/review.ts';
@@ -2610,6 +2614,7 @@ async function initializeApplication(
     wake = adapters.model.configured,
     replyChannel?: string,
   ) => reactToAssistantMessage(messageId, reaction, wake, userMessages, replyChannel);
+  let gateway: Awaited<ReturnType<typeof createGatewayManager>> | undefined;
   let startThreadConsumers: (() => Promise<void>) | undefined;
   if (options.workers !== false) {
     await initializeMemoryLearning({
@@ -2619,6 +2624,10 @@ async function initializeApplication(
     });
     await procedureCurator.start();
     startThreadConsumers = startThreadWorkers.bind(undefined, {
+      runGatewayTurn: async (turn, signal, current) => {
+        if (!gateway || !adapters.model.configured || (await ledger.reachedLimit())) return false;
+        return ledger.withTurn(turn.id, () => gateway!.run(turn, signal, current));
+      },
       present: communication.present,
       taskChecks: tasks.resumeDue,
       analytics: captureAnalytics,
@@ -3672,6 +3681,66 @@ async function initializeApplication(
   integrations.registerRoutes(app);
   await registerPermissions(app, pool, ownerId, permissionCatalog);
   await registerCollaboration(app, pool, ownerId);
+  const runtimeReady =
+    options.channels !== false && options.workers !== false && adapters.keyStore.configured;
+  const connectors = await registerConnectors(
+    app,
+    pool,
+    ownerId,
+    adapters.keyStore,
+    [new SlackSetupProvider()],
+    { runtimeReady, status: (provider, installation) => gateway?.status(provider, installation) },
+  );
+  if (runtimeReady)
+    gateway = await createGatewayManager({
+      pool,
+      owner: ownerId,
+      settings: connectors,
+      factories: new Map([
+        [
+          'slack',
+          ({ credentials, onIngress, onError }) =>
+            new SlackAdapter({
+              botToken: credentials.botToken,
+              appToken: credentials.appToken,
+              onIngress,
+              onError,
+            }),
+        ],
+      ]),
+      runtime: createGatewayRuntime({
+        runTurn: async (context) => {
+          const origin = await workOrigin(context.turnId);
+          if (!origin) throw new Error('Gateway model binding is no longer available.');
+          const model = adapters.models?.workModel(origin).selection;
+          return runtime.runTurn({ ...context, model });
+        },
+      }),
+      admit: admission.run,
+      enqueue: async (client, item) => {
+        await enqueueTurn('', {
+          client,
+          source: 'event',
+          sourceId: 'evil.gateway:' + item.id,
+          sessionId: item.sessionId,
+          botId: item.nod,
+          channel: 'evil_gateway',
+          background: true,
+        });
+      },
+      authorize: async (threadId, provider, { turnId, nod, delivery }) => {
+        const { signal, ...destination } = delivery;
+        const verdict = await trust.check(
+          { threadId, turnId, chat: nod },
+          'EVIL_GATEWAY_SEND_REPLY',
+          { provider, ...destination },
+          signal,
+        );
+        if (verdict.confirm || verdict.basis.kind !== 'rule') return false;
+        return (client) =>
+          validateInstructionRevision(client, ownerId, verdict.instructionRevision);
+      },
+    });
   localFiles.registerRoutes(app);
   computerUse.registerRoutes(app);
   chromeBrowser.registerRoutes(app);
@@ -3915,6 +3984,7 @@ async function initializeApplication(
     for (const close of [
       () => adapters.integrationBrowser?.close(),
       () => adapters.localSpeech?.close(),
+      () => gateway?.close(),
       () => channels?.close(),
       () => activity.close(),
       () => stopThreadWorkers(),

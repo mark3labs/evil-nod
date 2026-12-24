@@ -18386,3 +18386,144 @@ test(
     );
   },
 );
+
+test('shared conversation isolates private context and refuses every capability', async () => {
+  const marker = 'synthetic-private-7f8b';
+  const replies: string[] = [];
+  const calls: string[] = [];
+  let modelInput = '';
+  let stopped = false;
+  const runtime = createAgentRuntime({
+    agent: {
+      open: async (options) => {
+        assert.equal(options.noTools, true);
+        assert.equal(options.restricted, true);
+        assert.equal(options.ephemeral, true);
+        assert.deepEqual(options.tools, []);
+        assert.equal(options.ownerContext, undefined);
+        assert.notEqual(options.sessionId, 'fixture');
+        await assert.rejects(options.workspace.exec('anything'));
+        await assert.rejects(options.runTool('bash', {}, async () => ({ content: [] })));
+        modelInput = JSON.stringify(options);
+        return {
+          resumed: false,
+          abort: () => {
+            stopped = true;
+          },
+          dispose: () => {},
+          prompt: async (text) => {
+            modelInput += text;
+            options.onEvent({ type: 'text_delta', text: 'Public answer' });
+            options.onEvent({ type: 'final', text: 'Public answer' });
+          },
+        };
+      },
+      dispose: () => {},
+    },
+    computer: fakeComputer(),
+    workspace: fakeWorkspace({
+      open: () => {
+        calls.push('workspace');
+        throw new Error(marker);
+      },
+    }),
+    prepareMemory: async () => {
+      calls.push('memory');
+      throw new Error(marker);
+    },
+    skills: {
+      catalog: [{ name: marker, description: marker }],
+      read: () => {
+        throw new Error(marker);
+      },
+    },
+  });
+  const input = context('/private/' + marker);
+  Object.assign(input, {
+    sharedConversation: true,
+    prompt: 'Public question',
+    history: [{ role: 'user', text: 'Public history', audioCaption: marker }],
+    memory: marker,
+    rules: marker,
+    relatedConversation: [{ role: 'user', text: marker }],
+    learnedSkills: [{ name: marker, description: marker }],
+    reply: async (text: string) => {
+      replies.push(text);
+    },
+    integration: async () => {
+      calls.push('integration');
+      throw new Error(marker);
+    },
+    manage: async () => {
+      calls.push('manage');
+      throw new Error(marker);
+    },
+  });
+  try {
+    const result = await runtime.runTurn(input);
+    assert.equal(result.status, 'succeeded');
+    assert.deepEqual(replies, ['Public answer']);
+    assert.ok(modelInput.includes('Public question'));
+    assert.ok(modelInput.includes('Public history'));
+    assert.equal(modelInput.includes(marker), false);
+    assert.deepEqual(calls, []);
+    assert.equal(stopped, false);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test('Pi no-tools mode suppresses even supplied tools and compact tool search', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-no-tools-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let captured: Parameters<typeof createAgentSession>[0] | undefined;
+  const agent = createPiAgent({
+    provider: 'compatible',
+    resolve: async () => smallContextAccess('compatible', 'fixture-small', 8192),
+    sessionRoot: directory,
+    createSession: async (options) => {
+      captured = options;
+      return createAgentSession(options);
+    },
+  });
+  t.after(() => agent.dispose());
+  const session = await agent.open({
+    ...fakeExecution(randomUUID()),
+    noTools: true,
+    ephemeral: true,
+    systemPrompt: 'Synthetic public conversation',
+    workspace: {
+      path: directory,
+      instructions: '',
+      exec: async () => {
+        throw new Error('no workspace');
+      },
+    },
+    runTool: async () => {
+      throw new Error('no tools');
+    },
+    tools: [
+      {
+        name: 'private_fixture',
+        description: 'private',
+        parameters: { type: 'object' },
+        execute: async () => {
+          throw new Error('no');
+        },
+      },
+    ],
+    shouldStop: () => false,
+    onEvent: () => {},
+  });
+  assert.ok(captured);
+  assert.equal(captured.noTools, 'builtin');
+  assert.deepEqual(captured.tools, []);
+  assert.deepEqual(captured.customTools, []);
+  assert.deepEqual(
+    captured
+      .resourceLoader!.getExtensions()
+      .extensions.flatMap((extension) => [...extension.tools.keys()]),
+    [],
+  );
+  await session.dispose();
+});

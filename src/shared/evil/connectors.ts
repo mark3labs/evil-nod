@@ -1,0 +1,21 @@
+import { z } from 'zod';
+const id = z.string().min(1).max(512);
+export const connectorPolicy = z.strictObject({
+  botId: z.uuid(),
+  enabled: z.boolean(),
+  conversations: z.array(id).max(500),
+  users: z.array(id).max(500),
+  directMessages: z.boolean(),
+  mentions: z.boolean(),
+});
+export type ConnectorPolicy = z.infer<typeof connectorPolicy>;
+export type ConnectorSummary = {
+  provider: string;
+  installation: string;
+  identity: string | null;
+  revision: string;
+  policy: ConnectorPolicy;
+  verifiedOwner: string | null;
+  available: boolean;
+  unavailableReason: string | null;
+};

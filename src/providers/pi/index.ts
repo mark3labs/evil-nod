@@ -662,6 +662,7 @@ export function createPiAgent(options: {
   const turnModels = new Map<string, string>();
   return {
     async open(input) {
+      if (input.noTools) input = { ...input, restricted: true, tools: [] };
       if (disposed) throw new Error('The agent service has stopped.');
       const resolved = await options.resolve?.(input.model);
       const [access, ...backups] = resolved === undefined ? [] : [resolved].flat();
@@ -1053,7 +1054,8 @@ export function createPiAgent(options: {
       const definitions = new Map(tools.map((tool) => [tool.name, tool]));
       const guided = new Set<string>();
       const deferred =
-        !input.restricted || budget.compact || input.tools.some((tool) => tool.deferred);
+        !input.noTools &&
+        (!input.restricted || budget.compact || input.tools.some((tool) => tool.deferred));
       const retry = {
         enabled: true,
         baseDelayMs: 4000,
@@ -1477,7 +1479,7 @@ export function createPiAgent(options: {
         sessionManager: manager,
         settingsManager: settings,
       });
-      if (budget.compact) session.setActiveToolsByName(compactTools);
+      if (budget.compact && !input.noTools) session.setActiveToolsByName(compactTools);
       if (disposed) {
         session.dispose();
         throw new Error('The agent service has stopped.');

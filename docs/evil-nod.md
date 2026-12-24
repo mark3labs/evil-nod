@@ -68,6 +68,8 @@ The maintenance tooling uses `package.json` for commands. `AGENTS.md` directs ag
 - **App permissions:** `src/server/integrations.ts` and `src/server/discovered-connections.ts` supply tool definitions and account bindings. `src/server/composition.ts` wires policy into execution. `src/server/trust.ts` and `src/server/approvals.ts` enforce decisions and confirmation checks.
 - **Approval links:** `src/server/app.ts`, `src/shared/contracts.ts` and `src/web/components/action-card.tsx` carry the permission target from a pending approval to Evil Settings.
 
+- **Shared messaging:** `src/server/composition.ts` registers Socket Mode, the connector API and the gateway worker. `src/server/thread.ts` reserves gateway event turns and fences delivery without entering owner chat. `src/ports/agent.ts`, `src/runtime/index.ts` and `src/providers/pi/index.ts` enforce isolated, tool-free sessions. `src/server/vault-rotate.ts` rotates connector secrets. `src/server/access.ts` admits the settings page, not an unauthenticated API. See [Slack messaging](src/content/docs/use/channels.mdx#slack-messaging-in-evil-nod).
+
 ## GitHub automation
 
 `evil` is the default branch. The mirror ruleset blocks updates, deletion and force pushes to `main` except for administrators. Only fast-forward the remote mirror after checking the upstream commit and reviewing the inherited push workflows on `main`.
