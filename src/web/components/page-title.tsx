@@ -6,7 +6,7 @@ const subtitles: Record<string, string> = {
   '/tasks': 'Every schedule in one place.',
 };
 
-export const pagesWithOwnHeader = new Set(['/artifacts', '/apps', '/channels']);
+export const pagesWithOwnHeader = new Set(['/evil/computer', '/artifacts', '/apps', '/channels']);
 
 export function PageHeader({
   path,

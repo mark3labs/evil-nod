@@ -12,6 +12,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { randomUUID } from 'node:crypto';
 import { registerCompression } from './compression.ts';
+import { registerComputerActivity } from './evil/computer/activity.ts';
 import type { PoolClient } from 'pg';
 import type { createAccountSession } from './account.ts';
 import type { SpeechService } from './speech.ts';
@@ -72,6 +73,7 @@ import { askReasonVersion } from './trust.ts';
 import { BrowserActionError, type BrowserViewFrame, type Computer } from '../ports/computer.ts';
 import { browserErrorMessage } from '../shared/browser-errors.ts';
 import { browserHandoffInputs } from '../shared/browser-handoff.ts';
+import { registerComputerScreen } from './evil/computer/screen.ts';
 import type {
   Activity,
   ApprovalState,
@@ -546,6 +548,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     );
     return result.rows;
   }
+  registerComputerActivity(app, pool, ownerId);
   app.get('/api/configuration', async () => publicConfiguration());
   let revision: string | undefined;
   const currentRevision = () => (revision ??= randomUUID());
@@ -1502,6 +1505,7 @@ export async function createApp(dependencies: AppDependencies = {}) {
     return reply.type('image/png').send(screen);
   }
   app.get('/api/browser/screen', (_request, reply) => readBrowserScreen(reply));
+  registerComputerScreen(app, pool, ownerId, dependencies.computer);
   app.get('/api/browser-handoff/stream', async (request, reply) => {
     const view = dependencies.computer?.view;
     if (!view) return reply.code(404).send({ error: 'The browser is unavailable.' });

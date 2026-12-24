@@ -8291,6 +8291,10 @@ test('feedback activity keeps only bounded technical facts, expires locally and 
   capturePageview('/payments/private-person?secret=private');
   captureAnalytics('ui_error', { area: 'chat', action: 'send' });
   assert.equal(requests, 0);
+  const { feedbackErrorsSnapshot } = await import('../src/web/lib/feedback-errors.ts');
+  for (const path of ['/api/evil/computer', '/api/evil/computer/screen'])
+    await assert.rejects(api(`${path}?taskId=private-task`), /private person/);
+  assert.deepEqual(feedbackErrorsSnapshot(), []);
   await assert.rejects(api('/api/apps/private-account?secret=private'), /private person/);
   for (let index = 0; index < 110; index++)
     capturePageview(`/payments/private-person-${index}?secret=private`);

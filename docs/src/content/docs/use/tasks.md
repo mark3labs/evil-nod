@@ -21,6 +21,19 @@ The main chat stays available while tasks work. Each task keeps its goal and his
 
 Tasks share one [workspace](/use/workspace/#one-workspace-for-all-tasks) and owner memory. Each task has its own working folder and saved session. See [Task sessions](/how-it-works/task-sessions/) for the architecture.
 
+## Watch work in Evil Nod
+
+Select **Computer** in the sidebar, then choose a conversation or task under its Nod’s name. The name and avatar in the header identify whose activity you’re watching. Or select **Watch live** in chat to open that task beside your messages on a wide screen. **Live** keeps the current tool open and switches to new work when the previous task finishes. To stay on one task, choose it by name. Select **Live** to resume automatic switching. Closing the view leaves Nod working. To end a running task, select **Stop task** in **Overview**.
+
+- **Browser** shows read-only snapshots while Nod uses its browser. It doesn't show your desktop. Private entry and handoffs pause observation. To sign in or take control, [open the handoff in chat](/use/browser/#take-over-the-browser).
+- **Terminal** shows when commands start and finish, not what Nod typed or what the command printed.
+- **Files** shows recent [artifacts](/use/workspace/) shared across tasks. Select a file to preview or download it.
+- **Activity** shows recent steps, including connected app calls that don't use a browser. Select **Latest** to return to new steps after scrolling back.
+
+Turn on **Follow** to bring the current tool forward. Choosing a tool yourself turns following off. **Focus mode** shows one tool with room for activity on wider screens. Phones show one tool at a time.
+
+In desktop mode, drag a window by its title or resize it from an edge. With the title focused, use the arrow keys to move, Shift and the arrows to resize, or Alt and the arrows to snap. Double-click the title to maximize or restore it. **Reset layout** clears your saved window positions.
+
 ## Scheduled work
 
 When you ask Nod to check something at a later time, it saves a [schedule](/use/schedules/). For example, you can ask Nod to send a message now and check for a reply in ten minutes. The first task can finish before the check runs.

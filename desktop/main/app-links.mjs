@@ -18,6 +18,7 @@ export function appWindowPath(pathname, pages) {
       '/memory',
       '/trust',
       '/browser',
+      '/evil/computer',
       '/privacy',
       '/privacy/',
       '/settings/skills',

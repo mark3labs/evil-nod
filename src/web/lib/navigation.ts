@@ -1,5 +1,6 @@
 export const sidebarItems = [
   { path: '/', label: 'Chat', key: '1' },
+  { path: '/evil/computer', label: 'Computer', key: '8' },
   { path: '/artifacts', label: 'Artifacts', key: '7' },
   { path: '/tasks', label: 'Scheduled', key: '2' },
   { path: '/apps', label: 'Apps', key: '3' },

@@ -1,0 +1,16 @@
+.evil-watch {
+  justify-self: start;
+  align-self: center;
+  white-space: nowrap;
+}
+.evil-watch span {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.evil-watch-task {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
