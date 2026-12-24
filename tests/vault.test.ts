@@ -3564,13 +3564,34 @@ test(
         'synthetic-password',
       );
 
+      const { createConnectorSettings } = await import('../src/server/evil/connectors.ts');
+      await createConnectorSettings(
+        pool,
+        owner,
+        { id: 'synthetic', configured: true, getKey: async () => oldKey },
+        [],
+      ).initialize();
+      const binding = ['evil-gateway-installation-v1', owner, 'slack', 'test-install'];
+      const value = randomUUID();
+      await pool.query(
+        `INSERT INTO evil_gateway_installations(owner_id,provider,installation,revision,policy,ciphertext) VALUES ($1,$2,$3,$4,'{}',$5)`,
+        [owner, binding[2], binding[3], randomUUID(), sealVaultValue(oldKey, binding, value)],
+      );
       const summary = await rotateVaultKey(pool, { oldKey, newKey, dataRoot });
+      const rotated = (
+        await pool.query('SELECT ciphertext FROM evil_gateway_installations WHERE owner_id=$1', [
+          owner,
+        ])
+      ).rows[0].ciphertext;
+      assert.throws(() => openVaultValue(oldKey, binding, rotated));
+      assert.equal(openVaultValue(newKey, binding, rotated), value);
       assert.deepEqual(summary, {
         tables: {
           vault_entries: 1,
           vault_cards: 1,
           vault_app_grants: 1,
           channel_settings: 1,
+          evil_gateway_installations: 1,
           channel_session_keys: 1,
           vault_key_check: 1,
         },
