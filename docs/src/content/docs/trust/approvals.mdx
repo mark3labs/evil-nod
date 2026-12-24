@@ -13,11 +13,7 @@ Open **Evil Settings → Permissions** to choose a default for connected app act
 
 Under **Apps**, search for a connected account or tool. A tool setting takes priority over its account, then the global default. **Inherit** uses the parent setting. **Standard** restores the ordinary check even when the parent grants permission. **Always ask** requests confirmation, including for reads. **Deny** blocks the action.
 
-**Auto-approve** adds a standing owner rule for the selected account and listed tools. Trust still reviews the exact action, arguments and restrictions. It may ask you or refuse the action. This does not grant browser, computer, local file, payment, Vault or settings permissions. An app tool can still send or delete data, so review the tools before confirming a grant.
-
-For repeated calls to the same auto-approved tool in a conversation or user-started task, the first model review also checks whether your instructions leave the grant unrestricted. If the checker explicitly cites the grant and finds no restrictions, Trust can evaluate later calls locally in that turn, even with different arguments. The model can misinterpret a restriction. Use **Always ask** if each set of arguments needs your approval.
-
-The local decision still requires the same account, tool definition, permission revision and owner context. Limits, ambiguous answers, additional written rules, scheduled and background work, and specialized decision models keep per-action review. **History** distinguishes **Allowed locally** from **Allowed by review**. A local decision is not a read classification or permission to retry.
+**Auto-approve** bypasses the model trust review for the selected account and listed tools in enabled contexts. Nod still revalidates the permission revision, account binding and tool definition before execution. This does not grant browser, computer, local file, payment, Vault or settings permissions. An app tool can still send or delete data, so review the tools before confirming a grant. **History** distinguishes **Allowed by Evil Settings** from **Allowed by review**. An Evil Settings grant is not a read classification or permission to retry.
 
 Select **Refresh all tools** to request current tool lists from connected services. This contacts providers but does not run an app action or change permissions. Check the counts under each account before saving. If a service times out, the error names the account. You can refresh just that account under **Apps**. Other accounts keep their results. **Auto-approve** is disabled for accounts with no listed tools.
 
@@ -65,7 +61,7 @@ Proactive work starts on its own for every connected app: it reads, prepares pri
 
 ## What the checker sees
 
-By default, the checker uses your selected model at its lowest reasoning setting, even when the work runs on [another model](/connect/models/#models-for-each-kind-of-work). A server setting can choose a small LLM or prefer decision models instead. See [Select the action checker](/connect/models/#select-the-action-checker). Outside the [local grant check](#evil-nod-app-permissions), the model reviews each app action, reads included: run it, or ask you? To run something it must also name [what allows it](#because-you-said). Looking up which app tools exist reads no account data, so it runs without a check. With a [local model](/connect/local-models/), the default checker is that model, and smaller models decide less reliably.
+By default, the checker uses your selected model at its lowest reasoning setting, even when the work runs on [another model](/connect/models/#models-for-each-kind-of-work). A server setting can choose a small LLM or prefer decision models instead. See [Select the action checker](/connect/models/#select-the-action-checker). Outside [Evil Nod auto-approved tools](#evil-nod-app-permissions), the model reviews each app action, reads included: run it, or ask you? To run something it must also name [what allows it](#because-you-said). Looking up which app tools exist reads no account data, so it runs without a check. With a [local model](/connect/local-models/), the default checker is that model, and smaller models decide less reliably.
 
 Reading your reply to a confirmation can use a decision model instead. See [Decision checks](/connect/models/#decision-checks).
 

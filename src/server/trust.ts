@@ -1,10 +1,4 @@
-import {
-  createGrantReviews,
-  grantContext,
-  permissionGrant,
-  grantReviewInstructions,
-  allowedPolicy,
-} from './evil/grant-review.ts';
+import { permissionBypass, allowedPolicy } from './evil/grant-review.ts';
 import type { AppPermission } from './evil/review.ts';
 import { logFailure } from './failure-log.ts';
 import type { Pool } from 'pg';
@@ -112,7 +106,6 @@ export function createTrust(options: {
 }) {
   const { pool, ownerId } = options;
   const review = createTrustReview(options);
-  const decideGrant = createGrantReviews();
   const readSourceCache = new Map<string, TrustBasis>();
 
   async function check(
@@ -149,6 +142,17 @@ export function createTrust(options: {
       throw Object.assign(new Error('The owner denied this app operation in Evil Settings.'), {
         notRun: true,
       });
+    }
+    if (permission && permissionBypass(permission, action, !!change)) {
+      const basis: TrustBasis = { kind: 'rule', quote: 'Allowed by Evil Settings' };
+      await withTurnLock(turn.turnId, async (client) => {
+        await permission.record(client, allowedPolicy(permission, basis, true));
+        await client.query(
+          'UPDATE turns SET outside_action_at=COALESCE(outside_action_at,now()) WHERE id=$1 AND owner_id=$2',
+          [turn.turnId, ownerId],
+        );
+      });
+      return { confirm: false, basis, instructionRevision: {} };
     }
     const instruction = origin.scheduleInstruction;
     const context = async () => {
@@ -219,7 +223,7 @@ export function createTrust(options: {
           : {}),
       },
     };
-    const words = { ...captured.words };
+    const { words } = captured;
     let previousEvidence = change?.evidence;
     let replacementNeedsApproval = false;
     if (previousEvidence) {
@@ -235,8 +239,6 @@ export function createTrust(options: {
         replacementNeedsApproval = true;
       }
     }
-    const grant = permissionGrant(permission, action, !!change);
-    if (grant) words.userRules = [words.userRules, grant].filter(Boolean).join('\n');
     const rules = words.userRules;
     const encodedArgs = JSON.stringify(args);
     const input = JSON.parse(
@@ -317,38 +319,17 @@ export function createTrust(options: {
       ...(words.scheduledInstructions || change ? [ownerInstructionPolicy] : []),
       ...(rules || 'currentRules' in args ? [rulesInstructions] : []),
     ].join('\n');
-    const key =
-      grant &&
-      permission?.revision &&
-      !options.decisions &&
-      origin.source === 'user' &&
-      !origin.scheduledResume &&
-      (origin.taskId ? captured.task : captured.chatRevision) &&
-      sources.includes('rules')
-        ? grantContext(turn.turnId, permission, captured.words, captured.task?.revision)
-        : undefined;
     let failure: { error: unknown } | undefined;
-    const infer = async (classify = false) => {
-      signal?.throwIfAborted();
-      const schema = trustResponseSchema(sources);
-      return review(
-        classify ? grantReviewInstructions(instructions, schema) : instructions,
-        input,
-        signal,
-        undefined,
-        schema,
-      ).catch((error: unknown) => {
-        failure = { error };
-        if (!signal?.aborted) logFailure('trust_check_failed', error);
-        return undefined;
-      });
-    };
-    const { answer, local } =
+    const answer =
       replacementNeedsApproval || permission?.policy === 'ask'
-        ? { answer: { run: false }, local: false }
-        : key
-          ? await decideGrant(key, infer)
-          : { answer: await infer(), local: false };
+        ? { run: false }
+        : await review(instructions, input, signal, undefined, trustResponseSchema(sources)).catch(
+            (error: unknown) => {
+              failure = { error };
+              if (!signal?.aborted) logFailure('trust_check_failed', error);
+              return undefined;
+            },
+          );
     signal?.throwIfAborted();
     unchanged();
     const evaluated = evaluateTrustBasis(
@@ -407,12 +388,6 @@ export function createTrust(options: {
       const latest = await context();
       if (permissionOf(latest) !== permissionOf(captured))
         throw new Error('The owner rules changed while this action was being checked.');
-      if (
-        local &&
-        permission?.revision &&
-        grantContext(turn.turnId, permission, latest.words, latest.task?.revision) !== key
-      )
-        throw new Error('The owner instructions changed during the local permission check.');
       if (readSourceKey && basis.kind === 'read') {
         if (readSourceCache.size >= 256) {
           const oldest = readSourceCache.keys().next().value;
@@ -421,8 +396,7 @@ export function createTrust(options: {
         readSourceCache.set(readSourceKey, basis);
       }
       await withTurnLock(turn.turnId, async (client) => {
-        if (permission)
-          await permission.record(client, allowedPolicy(permission, basis, local, grant));
+        if (permission) await permission.record(client, allowedPolicy(permission, basis));
         if (basis.kind !== 'read')
           await client.query(
             'UPDATE turns SET outside_action_at=COALESCE(outside_action_at,now()) WHERE id=$1 AND owner_id=$2',

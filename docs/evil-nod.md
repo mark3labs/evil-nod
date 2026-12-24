@@ -8,7 +8,7 @@ Select **Evil Settings** below **Settings** in the sidebar, or open `/evil-setti
 
 ### Permission storage
 
-Use **Evil Settings → Permissions** for defaults, **Apps** for account and tool overrides and **History** to review recent policy decisions. See [App permissions](src/content/docs/trust/approvals.mdx#evil-nod-app-permissions). The owner-authenticated `/api/evil/permissions` endpoint stores preferences. Trust evaluates a matching auto-approval as an owner rule. For eligible repeated calls it can reuse the restriction classification within one turn, never a previous confirmation.
+Use **Evil Settings → Permissions** for defaults, **Apps** for account and tool overrides and **History** to review recent policy decisions. See [App permissions](src/content/docs/trust/approvals.mdx#evil-nod-app-permissions). The owner-authenticated `/api/evil/permissions` endpoint stores preferences. A matching auto-approval bypasses the model trust review for that verified account binding and tool definition, while still revalidating the permission revision and account binding before execution.
 
 `GET` returns the settings, revision, cached catalog and recent decisions. `POST /api/evil/permissions/refresh` requests updated tool definitions without granting access. `PUT` replaces the settings using that revision (`null` for the first save). A stale save returns HTTP 409. Reload before editing again. Saving the default settings resets overrides without making old revisions valid again.
 

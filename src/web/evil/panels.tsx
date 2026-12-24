@@ -48,7 +48,7 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
       <section className="account-region">
         <SettingRow
           label="Global policy"
-          description="Auto-approve adds an owner rule for currently listed tools. Trust still checks each action and can ask you. New or changed tools stay on Standard."
+          description="Auto-approve bypasses the trust check for currently listed tools in enabled contexts. New or changed tools stay on Standard."
         >
           <Select
             aria-label="Global policy"
