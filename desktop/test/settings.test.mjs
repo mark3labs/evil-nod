@@ -7963,6 +7963,7 @@ test('feedback screenshots stay in the trusted visible app and exclude private v
     '/trust',
     '/vault/synthetic',
     '/browser',
+    '/evil/computer',
     '/browser-connect/synthetic',
     '/onboarding',
   ]) {

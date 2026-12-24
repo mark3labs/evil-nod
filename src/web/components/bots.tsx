@@ -1,3 +1,4 @@
+import '../evil/computer/integration.css';
 import { EvilIcon } from '../evil/icon';
 import {
   Suspense,
@@ -23,6 +24,7 @@ import {
   Blocks,
   FileText,
   LoaderCircle,
+  Monitor,
   Plus,
   Send,
   Settings,
@@ -263,6 +265,7 @@ function BotScroll({ children }: { children: ReactNode }) {
 }
 
 const sidebarIcons: Partial<Record<(typeof sidebarItems)[number]['path'], IconComponent>> = {
+  '/evil/computer': Monitor,
   '/apps': Blocks,
   '/channels': Send,
   '/artifacts': FileText,
@@ -280,6 +283,7 @@ export function BotNav({
   nodLine,
   nodUnread,
   nodWorking,
+  computerActive,
   path,
   unread,
   onNavigate,
@@ -293,6 +297,7 @@ export function BotNav({
   nodLine: string;
   nodUnread: boolean;
   nodWorking: boolean;
+  computerActive: boolean;
   path: string;
   unread(bot: Bot): boolean;
   onNavigate(path: string): void;
@@ -474,7 +479,14 @@ export function BotNav({
           <a
             key={item.path}
             href={item.path}
-            className="bot-foot-item"
+            className={
+              item.path === '/evil/computer' && computerActive
+                ? 'bot-foot-item evil-working'
+                : 'bot-foot-item'
+            }
+            aria-label={
+              item.path === '/evil/computer' && computerActive ? 'Computer, active' : item.label
+            }
             aria-current={path === item.path ? 'page' : undefined}
             onClick={link(item.path)}
           >

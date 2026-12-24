@@ -1374,6 +1374,48 @@ test(
         const other = await read(foreign);
         assert.equal(other.status, 404);
         assert.equal(JSON.stringify(other.body).includes('cat x'), false);
+
+        const computer = `/api/evil/computer?threadId=${threadId}`;
+        const observe = (taskId: string) => request('GET', `${computer}&taskId=${taskId}`);
+        const before = await request('GET', computer);
+        assert.equal(before.statusCode, 200);
+        await db.pool.query(
+          `INSERT INTO turn_events(id,turn_id,type,summary,detail,site,created_at)
+           SELECT gen_random_uuid(),$1,type,summary,'synthetic-private','synthetic-private',now()+n*interval '1 second'
+           FROM (VALUES (2,'tool_complete','browser click'),(3,'tool_complete','write'),
+             (4,'tool_failed','apps'),(5,'thought','synthetic-private'),(6,'tool_complete','synthetic-private')) v(n,type,summary)`,
+          [turns[0]],
+        );
+        const snapshot = await observe(own);
+        assert.equal(snapshot.statusCode, 200);
+        assert.equal(snapshot.headers['cache-control'], 'no-store');
+        const { events } = snapshot.json<{
+          events: import('../src/shared/evil/computer.ts').ComputerEvent[];
+        }>();
+        assert.deepEqual(
+          events.map(({ kind, status }) => [kind, status]),
+          [
+            ['terminal', 'started'],
+            ['terminal', 'exit 2'],
+            ['terminal', 'started'],
+            ['browser', 'completed'],
+            ['files', 'completed'],
+            ['app', 'failed'],
+            ['tool', 'completed'],
+          ],
+        );
+        assert.ok(events[1]!.durationMs! >= 0);
+        for (const marker of [...turns, ...callIds, 'synthetic', own])
+          assert.ok(!snapshot.body.includes(marker));
+        assert.deepEqual((await request('GET', computer)).json(), before.json());
+        assert.ok((await observe(ended)).body.includes('interrupted'));
+        assert.equal((await observe(foreign)).statusCode, 404);
+        assert.equal((await observe(randomUUID())).statusCode, 404);
+        assert.equal(
+          (await request('GET', `/api/evil/computer?threadId=${randomUUID()}&taskId=${own}`))
+            .statusCode,
+          404,
+        );
       });
 
       await t.test('first-card tasks stay in the ledger after 100 newer tasks', async (t) => {

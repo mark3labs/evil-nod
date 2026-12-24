@@ -62,6 +62,7 @@ async function request<T>(
     : (options.signal ?? undefined);
   let status = 0;
   const method = options.method?.toUpperCase() ?? 'GET';
+  const observer = /^\/api\/evil\/computer(?:[/?]|$)/.test(path);
   const failed = (detail: string) => {
     if (generation !== accountGeneration) return;
     const route = path
@@ -73,6 +74,7 @@ async function request<T>(
   };
   const failure = (reason: string) => {
     if (generation !== accountGeneration) return;
+    if (observer) return;
     if (reason !== 'http') failed(status ? `${status} ${reason}` : reason);
     const segment = path.split(/[/?]/)[2];
     const area =
@@ -127,7 +129,7 @@ async function request<T>(
     status = response.status;
     const date = Date.parse(response.headers.get('Date') ?? '');
     if (Number.isFinite(date)) feedbackClient.clockOffsetMs = date - Date.now();
-    if (!response.ok) {
+    if (!response.ok && !observer) {
       failure('http');
       void response
         .clone()

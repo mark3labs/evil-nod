@@ -104,7 +104,8 @@ test(
       host: `localhost:${port}`,
       cookie: `${accessCookie(port)}=${await accessKey(dataRoot)}`,
     };
-    const capturedAt = '2026-09-25T12:00:00.000Z';
+    let capturedAt = new Date().toISOString();
+    let screenState: 'live' | 'last_known' = 'live';
     let locked = false;
     let fail = false;
     let pageShown = true;
@@ -123,7 +124,7 @@ test(
       },
       configuration: () => configuration(),
       computer: {
-        screenStatus: () => ({ state: 'live', capturedAt }),
+        screenStatus: () => ({ state: screenState, capturedAt }),
         screenshot: async (id) => {
           captures.push(id!);
           if (locked)
@@ -204,9 +205,149 @@ test(
       await db.pool.query("UPDATE turns SET status='running',waiting_reason=NULL WHERE id=$1", [
         turnId,
       ]);
+      await t.test(
+        'Computer observes only the selected live browser and rejects late frames',
+        async () => {
+          const { createTasks } = await import('../src/server/tasks.ts');
+          await createTasks({ pool: db.pool, ownerId }).initialize();
+          const main = `/api/evil/computer/screen?threadId=${thread.id}`;
+          const task = async (owner: string, threadId: string) => {
+            const id = randomUUID();
+            const work = randomUUID();
+            await db.pool.query(
+              `INSERT INTO turns(id,owner_id,thread_id,session_id,source,prompt,status,background)
+             VALUES($1,$2,$3,$4,'task','Synthetic','running',true)`,
+              [work, owner, threadId, id],
+            );
+            await db.pool.query(
+              `INSERT INTO tasks(id,owner_id,turn_id,session_id,title,done_when,now_text)
+             VALUES($1,$2,$3,$1,'Synthetic','','')`,
+              [id, owner, work],
+            );
+            await db.pool.query('UPDATE turns SET task_id=$1 WHERE id=$2', [id, work]);
+            return { id, work, url: `${main}&taskId=${id}` };
+          };
+          const a = await task(ownerId, thread.id);
+          const b = await task(ownerId, thread.id);
+          const foreign = await task('other', foreignThread.id);
+          for (const work of [turnId, a.work, b.work, foreign.work]) {
+            await db.pool.query(
+              "UPDATE turns SET lease_expires_at=now()+interval '1 minute' WHERE id=$1",
+              [work],
+            );
+            await db.pool.query(
+              `INSERT INTO turn_events(id,turn_id,type,summary,session_id,browser_id)
+             SELECT $1,id,'tool_start','browser',session_id,session_id::text FROM turns WHERE id=$2`,
+              [randomUUID(), work],
+            );
+          }
+          onCapture = undefined;
+          const bot = randomUUID();
+          const botWork = randomUUID();
+          const botScreen = `${main}&botId=${bot}`;
+          const botHistory = botScreen.replace('/screen?', '?');
+          await db.pool.query(
+            `INSERT INTO bots(id,owner_id,name,uid,model) VALUES($1,$2,'Synthetic',100009,'{}')`,
+            [bot, ownerId],
+          );
+          await db.pool.query(
+            `INSERT INTO turns(id,owner_id,thread_id,session_id,bot_id,source,prompt,status,lease_expires_at) VALUES($1,$2,$3,$4,$4,'user','Synthetic','running',now()+interval '1 minute')`,
+            [botWork, ownerId, thread.id, bot],
+          );
+          await db.pool.query(
+            `INSERT INTO turn_events(id,turn_id,type,summary,session_id,browser_id) VALUES($1,$2,'tool_start','browser',$3,$4)`,
+            [randomUUID(), botWork, bot, bot],
+          );
+          assert.equal((await request(botScreen)).statusCode, 200);
+          assert.equal(captures.at(-1), bot);
+          assert.equal((await request(botHistory)).json().events.at(-1).kind, 'browser');
+          assert.equal((await request(`${botScreen}&taskId=${a.id}`)).statusCode, 400);
+          await db.pool.query('UPDATE bots SET archived_at=now() WHERE id=$1', [bot]);
+          assert.equal((await request(botScreen)).statusCode, 404);
+          assert.equal((await request(botHistory)).statusCode, 404);
+          await db.pool.query("UPDATE turns SET status='cancelled' WHERE id=$1", [botWork]);
+          const count = captures.length;
+          assert.equal(
+            (await app.inject({ url: a.url, headers: { host: headers.host } })).statusCode,
+            401,
+          );
+          assert.equal((await request(`${main}&taskId=`)).statusCode, 400);
+          for (const path of [
+            foreign.url,
+            foreign.url.replace(thread.id, foreignThread.id),
+            `${main}&taskId=${randomUUID()}`,
+          ])
+            assert.equal((await request(path)).statusCode, 404);
+          await db.pool.query('UPDATE turn_events SET browser_id=$1 WHERE turn_id=$2', [
+            b.id,
+            a.work,
+          ]);
+          assert.equal((await request(a.url)).statusCode, 404);
+          await db.pool.query('UPDATE turn_events SET browser_id=$1 WHERE turn_id=$2', [
+            a.id,
+            a.work,
+          ]);
+          assert.equal(captures.length, count);
+          for (const path of [a.url, main, b.url]) {
+            const response = await request(path);
+            assert.equal(response.statusCode, 200);
+            assert.equal(response.headers['cache-control'], 'no-store');
+            assert.equal(response.headers['x-screen-captured-at'], capturedAt);
+            assert.equal(response.body, 'synthetic-public-browser-frame');
+          }
+          assert.deepEqual(captures.slice(count), [a.id, thread.id, b.id]);
+          capturedAt = new Date(Date.now() - 60000).toISOString();
+          assert.equal((await request(main)).statusCode, 404);
+          capturedAt = new Date().toISOString();
+          screenState = 'last_known';
+          assert.equal((await request(main)).statusCode, 404);
+          screenState = 'live';
+          locked = true;
+          assert.equal((await request(a.url)).statusCode, 423);
+          locked = false;
+          const both = deferred();
+          let viewers = 0;
+          onCapture = async () => {
+            if (++viewers === 2) {
+              await db.pool.query(
+                "UPDATE turns SET status='waiting',waiting_reason='question',handoff_browser_id=session_id::text WHERE id=$1",
+                [a.work],
+              );
+              both.resolve();
+            }
+            await both.promise;
+          };
+          for (const result of await Promise.all([request(a.url), request(a.url)])) {
+            assert.equal(result.statusCode, 423);
+            assert.ok(!result.body.includes('synthetic-public-browser-frame'));
+          }
+          assert.equal((await request(a.url)).statusCode, 423);
+          assert.equal(viewers, 2);
+          onCapture = async () => {
+            await db.pool.query('UPDATE turns SET fence_token=fence_token+1 WHERE id=$1', [b.work]);
+          };
+          assert.equal((await request(b.url)).statusCode, 409);
+          onCapture = async () => {
+            await db.pool.query(
+              "UPDATE turns SET status='waiting',waiting_reason='credentials' WHERE id=$1",
+              [b.work],
+            );
+          };
+          assert.equal((await request(b.url)).statusCode, 423);
+          await db.pool.query(
+            "UPDATE turns SET status='cancelled',waiting_reason=NULL,handoff_browser_id=NULL WHERE id=ANY($1::uuid[])",
+            [[a.work, b.work, foreign.work]],
+          );
+          assert.equal((await request(a.url)).statusCode, 404);
+        },
+      );
       onCapture = async () => {
         await db.pool.query('UPDATE threads SET archived_at=now() WHERE id=$1', [thread.id]);
       };
+      const reset = await request(`/api/evil/computer/screen?threadId=${thread.id}`);
+      assert.equal(reset.statusCode, 409);
+      assert.ok(!reset.body.includes('synthetic-public-browser-frame'));
+      await db.pool.query('UPDATE threads SET archived_at=NULL WHERE id=$1', [thread.id]);
       const obsolete = await request('/api/browser/screen');
       assert.equal(obsolete.statusCode, 409);
       assert.equal(obsolete.body.includes('synthetic-public-browser-frame'), false);

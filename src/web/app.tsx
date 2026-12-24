@@ -502,7 +502,8 @@ function AccountApp({
     if (!sessionState.loading && (!session?.user || !session.settings)) desktopRendererReady();
   }, [sessionState.loading, session?.user, session?.settings]);
   useLayoutEffect(() => {
-    if (sessionState.loading || !session?.user || evilSection(path)) return;
+    if (sessionState.loading || !session?.user || evilSection(path) || path === '/evil/computer')
+      return;
     const secure = /^\/payments\/[^/]+\/?$/.test(path) || path === '/browser';
     if (path === '/memory' && session.settings?.onboardingCompleted) return;
     capturePageview(

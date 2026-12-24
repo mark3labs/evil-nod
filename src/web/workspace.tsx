@@ -1,3 +1,4 @@
+import { useComputer } from './evil/computer/integration';
 import { plainText } from '../shared/plain-text';
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from './ui/common-icons';
@@ -104,6 +105,7 @@ export default function WorkspaceView({
 }: WorkspaceProps & { appState: ReturnType<typeof useAppState> }) {
   const { state, streams, error, connected, refresh, resetConversation, persistBotStreams } =
     appState;
+  const computer = useComputer(path, state, connected, error);
   const unread = useChatUnread(session.user!.id, state);
   useSleepNotice(Boolean(state?.sleepNotice));
   useSavedDateFormat();
@@ -227,6 +229,7 @@ export default function WorkspaceView({
         }>
       ).detail;
       if (typeof detail?.messageId !== 'string') return;
+      computer.clear();
       if (typeof detail.botId === 'string') {
         setBotFocus({ botId: detail.botId, messageId: detail.messageId });
         return navigate(botPath(detail.botId));
@@ -300,6 +303,7 @@ export default function WorkspaceView({
               mainActive={path === '/'}
               nodLine={nodLine}
               nodWorking={nodWorking}
+              computerActive={connected && Boolean(state?.activity?.length)}
               nodUnread={path !== '/' && (unread.count > 0 || unread.pending)}
               path={path}
               unread={(bot) => chatUnread(bot, chatCursors)}
@@ -315,7 +319,12 @@ export default function WorkspaceView({
         <ChatBots.Provider value={bots}>
           <div className="workspace-frame">
             <div className="workspace-body">
-              <main id="workspace" className="main-workspace" tabIndex={-1}>
+              <main
+                id={computer.full ? undefined : 'workspace'}
+                className="main-workspace"
+                hidden={computer.full}
+                tabIndex={-1}
+              >
                 {!pagesWithOwnHeader.has(path) && <PageHeader path={path} />}
                 <Suspense fallback={<ChatSkeleton />}>
                   {(path === '/' || chatVisited) && (
@@ -427,6 +436,7 @@ export default function WorkspaceView({
                   </div>
                 )}
               </main>
+              {computer.panel}
             </div>
           </div>
         </ChatBots.Provider>

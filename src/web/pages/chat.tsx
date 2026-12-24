@@ -81,6 +81,9 @@ import {
 import { formatDayLabel, isSameDay, useDateFormat } from '../lib/date-format';
 import { Rise, prefersReducedMotion } from '../ui/motion';
 import { LiveLine } from '../components/live-line';
+const WatchLive = lazy(() =>
+  import('../evil/computer/watch').then((m) => ({ default: m.WatchLive })),
+);
 const TaskChip = lazy(() =>
   import('../components/task-stack').then((m) => ({ default: m.TaskChip })),
 );
@@ -96,6 +99,7 @@ import {
   type ChatReadCursor,
 } from '../lib/chat-unread';
 import './chat.css';
+import '../evil/computer/watch.css';
 import '../components/schedule-ideas.css';
 
 type ComposerReply = NonNullable<Message['replyTo']> & { answerQuestion?: true; from?: string };
@@ -274,6 +278,11 @@ function Working({
             <TaskLine task={lead} item={items.find((item) => item.taskId === lead.id)} bot={bot} />
           </div>
         </div>
+        {lead.status !== 'failed' && (
+          <Suspense fallback={null}>
+            <WatchLive task={lead} />
+          </Suspense>
+        )}
       </div>
     );
   if (!thinking && !label && !receipt && !found) return null;
@@ -297,6 +306,11 @@ function Working({
           </span>
         )}
       </div>
+      {found && !found.runId && (
+        <Suspense fallback={null}>
+          <WatchLive since={found.since} botId={bot?.id} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -659,11 +673,14 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
       work={work}
       task={startedTasks?.map((task, index) => (
         <Suspense key={task.id} fallback={null}>
-          <TaskChip
-            task={task}
-            running={startedRunning?.[index] === '1'}
-            answerId={task.delegation?.parentId ? undefined : startedAnswerId}
-          />
+          <div className="evil-watch-task">
+            <TaskChip
+              task={task}
+              running={startedRunning?.[index] === '1'}
+              answerId={task.delegation?.parentId ? undefined : startedAnswerId}
+            />
+            {['queued', 'working', 'needs_you'].includes(task.status) && <WatchLive task={task} />}
+          </div>
         </Suspense>
       ))}
       onStopTask={approvalTaskId ? () => actionsRef.current.stopTask(approvalTaskId) : undefined}

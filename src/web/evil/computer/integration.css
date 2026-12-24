@@ -1,0 +1,18 @@
+.bot-foot-item.evil-working::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+@media (max-width: 760px) {
+  .bot-nav .bot-foot {
+    flex-direction: row;
+    max-width: 60%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bot-foot .bot-foot-item {
+    flex: none;
+  }
+}

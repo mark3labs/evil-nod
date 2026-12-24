@@ -94,6 +94,7 @@ export function registerLocalAccess(
     '/settings/memory',
     '/settings/skills',
     '/browser',
+    '/evil/computer',
     '/privacy',
     '/privacy/',
   ]);

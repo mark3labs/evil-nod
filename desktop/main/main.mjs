@@ -1877,7 +1877,7 @@ async function captureFeedbackScreenshot(event) {
   const url = event.senderFrame.url;
   if (
     !window?.isVisible() ||
-    /^\/(?:usage|trust|vault|credentials|payments|browser|browser-connect|onboarding)(?:\/|$)/.test(
+    /^\/(?:usage|trust|vault|credentials|payments|browser|evil\/computer|browser-connect|onboarding)(?:\/|$)/.test(
       new URL(url).pathname,
     )
   )
