@@ -50,6 +50,8 @@ export function createConnectorSettings(
     if (matches.length !== 1) throw failure('Connector provider is unavailable.', 503);
     return matches[0];
   };
+  const listenerKey = (provider: string, installation: string) =>
+    adapter(provider).listenerKey?.(installation) ?? installation;
   const call = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
       return await fn();
@@ -127,7 +129,9 @@ export function createConnectorSettings(
         owner_id text NOT NULL, provider text NOT NULL, installation text NOT NULL, identity text,
         revision uuid NOT NULL, policy jsonb NOT NULL, ciphertext text NOT NULL, verified_owner text,
         PRIMARY KEY(owner_id,provider,installation), UNIQUE(provider,installation)
-      ); CREATE TABLE IF NOT EXISTS evil_gateway_links (
+      ); ALTER TABLE evil_gateway_installations ADD COLUMN IF NOT EXISTS listener_key text;
+      CREATE UNIQUE INDEX IF NOT EXISTS evil_gateway_listener ON evil_gateway_installations(provider,listener_key);
+      CREATE TABLE IF NOT EXISTS evil_gateway_links (
         owner_id text NOT NULL, provider text NOT NULL, installation text NOT NULL, revision uuid NOT NULL,
         digest text NOT NULL, expires_at timestamptz NOT NULL, PRIMARY KEY(owner_id,provider,installation),
         FOREIGN KEY(owner_id,provider,installation) REFERENCES evil_gateway_installations(owner_id,provider,installation) ON DELETE CASCADE
@@ -151,6 +155,20 @@ export function createConnectorSettings(
       const old = value.revision === null ? null : await read(provider, value.installation);
       if (old && old.revision !== value.revision)
         throw failure('Connector changed. Reload before saving.', 409);
+      if (old && !value.credentials && !value.policy.enabled) {
+        const disabled = await pool.query<Row>(
+          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND policy=($5::jsonb || '{"enabled":true}'::jsonb) RETURNING provider,installation,identity,revision,policy,verified_owner`,
+          [
+            owner,
+            provider,
+            value.installation,
+            value.revision,
+            JSON.stringify(value.policy),
+            randomUUID(),
+          ],
+        );
+        if (disabled.rows[0]) return summary(disabled.rows[0]);
+      }
       const existing = old ? await secret(old) : null;
       const supplied = value.credentials ?? existing;
       if (!supplied) throw failure('Connector credentials are required.', 400);
@@ -223,10 +241,11 @@ export function createConnectorSettings(
           );
         } else {
           const result = await client.query(
-            'INSERT INTO evil_gateway_installations(owner_id,provider,installation,revision,policy,ciphertext,identity,verified_owner) VALUES($1,$2,$3,$4,$5,$6,$7,NULL) ON CONFLICT DO NOTHING',
-            args,
+            'INSERT INTO evil_gateway_installations(owner_id,provider,installation,revision,policy,ciphertext,identity,verified_owner,listener_key) VALUES($1,$2,$3,$4,$5,$6,$7,NULL,$8) ON CONFLICT DO NOTHING',
+            [...args, listenerKey(provider, value.installation)],
           );
-          if (!result.rowCount) throw failure('Connector installation is already in use.', 409);
+          if (!result.rowCount)
+            throw failure('Connector installation or app listener is already in use.', 409);
         }
         await client.query(
           'DELETE FROM evil_gateway_links WHERE owner_id=$1 AND provider=$2 AND installation=$3',
@@ -311,6 +330,12 @@ export function createConnectorSettings(
       if (!options.runtimeReady) throw failure(unavailableReason, 503);
       const row = await read(provider, installation);
       const policy = connectorPolicy.parse(row.policy);
+      const key = listenerKey(provider, installation);
+      const claimed = await pool.query(
+        `UPDATE evil_gateway_installations SET listener_key=$4 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$5 AND (listener_key IS NULL OR listener_key=$4)`,
+        [owner, provider, installation, key, revision],
+      );
+      if (!claimed.rowCount) throw failure('Connector listener binding changed.', 409);
       if (row.revision !== revision || (policy.enabled && !row.verified_owner))
         throw failure('Connector is no longer active.', 409);
       const bot = await pool.query(

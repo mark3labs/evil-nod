@@ -47,10 +47,11 @@ async function fixture(t: TestContext, runtimeReady: boolean) {
   const provider: ConnectorSetupProvider = {
     id: 'slack',
     capabilities: { messages: true, directMessages: true, mentions: true },
-    async test({ token }) {
+    listenerKey: () => 'shared-app',
+    async test({ token, workspace }) {
       if (token !== credentials.token && token !== replacement.token)
         throw new ConnectorSetupError('auth.test', 'invalid_auth', 401);
-      return { installation, identity };
+      return { installation: workspace ?? installation, identity };
     },
     async conversations() {
       throw new Error('Unexpected provider access');
@@ -77,7 +78,7 @@ async function fixture(t: TestContext, runtimeReady: boolean) {
     mentions: true,
   };
   const input = { installation, revision: null, credentials, policy };
-  return { app: apps[0], owner, other, pool, key, foreign, archived, input, replacement };
+  return { app: apps[0], owner, other, pool, key, foreign, archived, input, replacement, provider };
 }
 
 test(
@@ -155,6 +156,43 @@ test(
 );
 
 test(
+  'a second workspace cannot claim the same listener and an outage cannot block disabling',
+  options,
+  async (t) => {
+    const { owner, input, provider } = await fixture(t, true);
+    const saved = await owner.save('slack', input);
+    await assert.rejects(
+      owner.save('slack', {
+        ...input,
+        installation: 'other',
+        credentials: { ...input.credentials, workspace: 'other' },
+      }),
+      { statusCode: 409 },
+    );
+    const { code } = await owner.beginLink('slack', installation, saved.revision);
+    await owner.handleLink('slack', installation, 'sender', code);
+    const [linked] = await owner.list();
+    const active = await owner.save('slack', {
+      installation,
+      revision: linked.revision,
+      policy: { ...input.policy, enabled: true },
+    });
+    provider.test = async () => {
+      throw new ConnectorSetupError('auth.test', 'unavailable', 503);
+    };
+    const disable = { installation, revision: active.revision, policy: input.policy };
+    await assert.rejects(
+      owner.save('slack', { ...disable, policy: { ...input.policy, users: ['other'] } }),
+      ConnectorSetupError,
+    );
+    const paused = await owner.save('slack', disable);
+    assert.equal(paused.policy.enabled, false);
+    assert.equal(paused.verifiedOwner, 'sender');
+    await assert.rejects(owner.save('slack', disable), { statusCode: 409 });
+  },
+);
+
+test(
   'link challenges are owner scoped and single use; activation rechecks revision, credentials and bot',
   options,
   async (t) => {
@@ -206,7 +244,7 @@ test(
 );
 
 test(
-  'linked messaging routes only authorized DMs and fences pending replies on disconnect',
+  'linked messaging waits for reconnect and fences cancelled or disconnected DMs',
   options,
   async (t) => {
     const { owner, pool, input } = await fixture(t, true);
@@ -222,6 +260,8 @@ test(
     const { createGatewayManager } = await import('../src/server/evil/gateway-manager.ts');
     const { transaction } = await import('../src/server/transaction.ts');
     type Accept = (e: import('../src/shared/evil/gateway.ts').GatewayIngress) => Promise<void>;
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
+    let fail!: (error: Error) => void;
     let started!: (accept: Accept) => void;
     const ready = new Promise<Accept>((resolve) => {
       started = resolve;
@@ -237,7 +277,7 @@ test(
       factories: new Map([
         [
           'slack',
-          ({ onIngress }) => ({
+          ({ onIngress, onError }) => ({
             id: 'slack',
             capabilities: {
               messages: true,
@@ -248,6 +288,7 @@ test(
               discovery: true,
             },
             async start() {
+              fail = onError;
               started(onIngress);
             },
             async stop() {},
@@ -255,6 +296,11 @@ test(
               return null;
             },
             async deliver(d) {
+              assert.equal(onError, fail);
+              if (d.text === 'uncertain') {
+                onError(new Error('offline'));
+                throw new Error('delivery uncertain');
+              }
               delivered.push(`${d.conversation}:${d.participant}:${d.text}`);
             },
           }),
@@ -263,7 +309,7 @@ test(
       runtime: {
         async respond({ text }) {
           received.push(text);
-          return 'answer';
+          return text === 'third' ? 'uncertain' : 'answer';
         },
       },
       async enqueue(_client, work) {
@@ -289,8 +335,13 @@ test(
     await accept({ ...dm, sender: 'other', text: 'private-marker' });
     await Promise.all([accept(dm), accept(dm)]);
     assert.equal(pending.length, 1);
-    const run = (work: (typeof pending)[number]) =>
-      manager.run(
+    const run = async (work: (typeof pending)[number]) => {
+      const controller = new AbortController();
+      let loaded!: () => void;
+      const checked = new Promise<void>((resolve) => {
+        loaded = resolve;
+      });
+      const result = manager.run(
         {
           id: randomUUID(),
           threadId: randomUUID(),
@@ -299,14 +350,39 @@ test(
           prompt: '',
           sourceId: 'evil.gateway:' + work.id,
         },
-        new AbortController().signal,
-        (fn) => transaction(fn, pool),
+        controller.signal,
+        async (fn) => {
+          const value = await transaction(fn, pool);
+          loaded();
+          return value;
+        },
       );
-    assert.equal(await run(pending[0]), true);
-    await accept({ ...dm, messageId: '2' });
+      await checked;
+      return { result, controller };
+    };
+    fail(new Error('offline'));
+    const queued = await run(pending[0]);
+    const reconnected = new Promise<Accept>((resolve) => {
+      started = resolve;
+    });
+    t.mock.timers.tick(3000);
+    const next = await reconnected;
+    assert.equal(await queued.result, true);
+    await next(dm);
+    assert.equal(pending.length, 1);
+    await next({ ...dm, messageId: '2' });
+    await next({ ...dm, messageId: '3' });
+    await next({ ...dm, messageId: '4', text: 'third' });
+    const uncertain = await run(pending[3]);
+    await assert.rejects(uncertain.result, /delivery uncertain/);
+    const cancelled = await run(pending[1]);
+    cancelled.controller.abort();
+    await assert.rejects(cancelled.result, { name: 'AbortError' });
+    const revoked = await run(pending[2]);
     await owner.disconnect('slack', { installation, revision: active.revision });
-    assert.equal(await run(pending[1]), false);
-    assert.deepEqual(received, ['question']);
+    t.mock.timers.tick(3000);
+    assert.equal(await revoked.result, false);
+    assert.deepEqual(received, ['question', 'third']);
     assert.deepEqual(delivered, ['inbox:alice:answer']);
   },
 );

@@ -2,7 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, serve } from '@emulators/core';
 import { getSlackStore, seedFromConfig, slackPlugin } from '@emulators/slack';
-import { SlackAdapter, SlackWebApi, normalizeSlackEvent } from '../src/providers/evil/slack.ts';
+import { SocketModeClient } from '@slack/socket-mode';
+import {
+  SlackAdapter,
+  SlackError,
+  SlackSetupProvider,
+  SlackWebApi,
+  normalizeSlackEvent,
+} from '../src/providers/evil/slack.ts';
 
 const identity = { team: 'T000000001', user: 'UBOT1', bot: 'BTEST1', app: 'ATEST1' };
 const event = {
@@ -153,4 +160,86 @@ test('Socket acknowledgement follows durable acceptance and is withheld on failu
     }),
   );
   assert.deepEqual(order, ['intake']);
+});
+
+test('Slack listener keys identify the app across workspaces', () => {
+  const provider = new SlackSetupProvider();
+  assert.equal(provider.listenerKey('T1:A1'), 'A1');
+  assert.equal(provider.listenerKey('T2:A1'), 'A1');
+  assert.throws(() => provider.listenerKey('T1:'), SlackError);
+});
+
+test('Slack reads send bearer-authenticated form fields and preserve pagination cursors', async (t) => {
+  const requests: Request[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    requests.push(new Request(url, init));
+    return Response.json({ ok: true });
+  });
+  const api = new SlackWebApi('synthetic');
+  for (const [method, args] of Object.entries({
+    'bots.info': { bot: identity.bot },
+    'users.info': { user: 'U1' },
+    'conversations.info': { channel: 'C1' },
+    'conversations.members': { channel: 'C1', limit: 200, cursor: 'a+b/=&' },
+    'conversations.list': { exclude_archived: true, types: 'public_channel,private_channel' },
+  })) {
+    await api.call(method, args);
+    const request = requests.pop()!;
+    assert.equal(request.headers.get('authorization'), 'Bearer synthetic');
+    assert.match(request.headers.get('content-type')!, /^application\/x-www-form-urlencoded/);
+    const fields = await request.formData();
+    for (const [key, value] of Object.entries(args)) assert.equal(fields.get(key), String(value));
+  }
+});
+
+test('Slack stop invalidates startup while identity is pending', async (t) => {
+  const start = t.mock.method(SocketModeClient.prototype, 'start', async () => ({ ok: true }));
+  t.mock.method(SlackWebApi.prototype, 'identity', async () => identity);
+  const adapter = new SlackAdapter({
+    botToken: 'synthetic',
+    appToken: 'synthetic',
+    onIngress: async () => {},
+  });
+  const pending = adapter.start();
+  await adapter.stop();
+  await assert.rejects(pending, { operation: 'start', code: 'stopped' });
+  assert.equal(start.mock.callCount(), 0);
+});
+
+test('Slack socket ingress retains safe API failures but redacts unknown errors', async (t) => {
+  const start = t.mock.method(SocketModeClient.prototype, 'start', async () => ({ ok: true }));
+  t.mock.method(SlackWebApi.prototype, 'identity', async () => identity);
+  const errors: SlackError[] = [];
+  const adapter = new SlackAdapter({
+    botToken: 'synthetic',
+    appToken: 'synthetic',
+    onIngress: async () => {},
+    onError: (error) => errors.push(error),
+  });
+  await adapter.start();
+  const socket = start.mock.calls[0].this as SocketModeClient;
+  t.after(() => adapter.stop());
+  let failure: Error;
+  t.mock.method(SlackWebApi.prototype, 'user', async () => {
+    throw failure;
+  });
+  const ack = t.mock.fn(async () => {});
+  for (failure of [
+    new SlackError('users.info', 'missing_scope'),
+    new SlackError('users.info', 'http_429'),
+    new Error('private synthetic detail'),
+  ]) {
+    socket.emit('slack_event', { type: 'events_api', body: event, ack });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.equal(ack.mock.callCount(), 0);
+  assert.deepEqual(
+    errors.map(({ operation, code, status }) => [operation, code, status]),
+    [
+      ['users.info', 'missing_scope', null],
+      ['users.info', 'http_error', 429],
+      ['ingress', 'processing_failed', null],
+    ],
+  );
+  assert.doesNotMatch(errors[2].message, /private synthetic detail/);
 });

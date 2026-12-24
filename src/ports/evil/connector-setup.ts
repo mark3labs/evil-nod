@@ -2,6 +2,7 @@ export type ConnectorCredentials = Readonly<Record<string, string>>;
 
 export interface ConnectorSetupProvider {
   readonly id: string;
+  listenerKey?(installation: string): string;
   readonly capabilities: { messages: boolean; directMessages: boolean; mentions: boolean };
   test(credentials: ConnectorCredentials): Promise<{ installation: string; identity?: string }>;
   conversations(credentials: ConnectorCredentials): Promise<Array<{ id: string; name: string }>>;

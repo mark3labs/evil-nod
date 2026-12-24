@@ -18388,6 +18388,7 @@ test(
 );
 
 test('shared conversation isolates private context and refuses every capability', async () => {
+  let recover = true;
   const marker = 'synthetic-private-7f8b';
   const replies: string[] = [];
   const calls: string[] = [];
@@ -18413,6 +18414,9 @@ test('shared conversation isolates private context and refuses every capability'
           dispose: () => {},
           prompt: async (text) => {
             modelInput += text;
+            options.onEvent({ type: 'error', message: 'temporary failure' });
+            options.onEvent({ type: 'message_end', status: 'failed' });
+            if (!recover) return;
             options.onEvent({ type: 'text_delta', text: 'Public answer' });
             options.onEvent({ type: 'final', text: 'Public answer' });
           },
@@ -18462,6 +18466,8 @@ test('shared conversation isolates private context and refuses every capability'
   try {
     const result = await runtime.runTurn(input);
     assert.equal(result.status, 'succeeded');
+    recover = false;
+    await assert.rejects(runtime.runTurn(input), /temporary failure/);
     assert.deepEqual(replies, ['Public answer']);
     assert.ok(modelInput.includes('Public question'));
     assert.ok(modelInput.includes('Public history'));

@@ -1,3 +1,4 @@
+import { EventEmitter, once } from 'node:events';
 import type { Pool } from 'pg';
 import type { GatewayFactory, GatewayListener, GatewayRuntime } from '../../ports/evil/gateway.ts';
 import type { ConnectorSummary } from '../../shared/evil/connectors.ts';
@@ -10,6 +11,7 @@ import { ConnectorSetupError } from '../../ports/evil/connector-setup.ts';
 type Options = Parameters<typeof createGateway>[0];
 type Entry = {
   revision: string;
+  ready?: boolean;
   listener?: GatewayListener;
   error?: string;
   attempts: number;
@@ -34,6 +36,7 @@ export async function createGatewayManager(options: {
   const store = createGatewayStore(pool, owner, settings.resolve);
   await store.initialize();
   const entries = new Map<string, Entry>();
+  const changes = new EventEmitter();
   let closed = false;
   const stop = async (entry: Entry) => {
     const listener = entry.listener;
@@ -101,6 +104,10 @@ export async function createGatewayManager(options: {
           entry.listener = listener;
           await listener.start();
           if (!current()) await stop(entry);
+          else if (!entry.error) {
+            entry.ready = true;
+            changes.emit('change');
+          }
         },
       );
     } catch (error) {
@@ -137,33 +144,56 @@ export async function createGatewayManager(options: {
       }
     } finally {
       reconciling = false;
+      changes.emit('change');
     }
   }
   const run: NonNullable<ThreadDependencies['runGatewayTurn']> = async (turn, signal, current) => {
     if (!turn.botId || closed) return false;
     const id = turn.sourceId.slice('evil.gateway:'.length);
-    const work = await current((client) =>
-      store.load(client, id, turn.sessionId, turn.botId!, 'pending'),
-    );
-    if (!work) return false;
-    const entry = entries.get(key(work.provider, work.event.installation));
-    if (!entry?.listener || entry.error) return false;
-    const gateway = createGateway({
-      store,
-      revision: entry.revision,
-      provider: entry.listener,
-      runtime,
-      enqueue,
-      authorize: (input) => options.authorize(turn.threadId, work.provider, input),
-    });
-    return gateway.process({
-      id,
-      sessionId: turn.sessionId,
-      nod: turn.botId,
-      turnId: turn.id,
-      signal,
-      current,
-    });
+    const nod = turn.botId;
+    while (!closed) {
+      signal.throwIfAborted();
+      const work = await current((client) =>
+        store.load(client, id, turn.sessionId, nod, 'pending'),
+      );
+      if (!work || closed || !options.factories.has(work.provider)) return false;
+      const route = key(work.provider, work.event.installation);
+      const entry = entries.get(route);
+      if (entry && entry.revision !== work.revision) return false;
+      if (!entry?.ready || !entry.listener || entry.error) {
+        await once(changes, 'change', { signal });
+        continue;
+      }
+      const unavailable = new Error('Gateway listener changed before model start.');
+      const gateway = createGateway({
+        store,
+        revision: entry.revision,
+        provider: entry.listener,
+        runtime: {
+          respond(input) {
+            signal.throwIfAborted();
+            if (closed || entries.get(route) !== entry || entry.error || !entry.listener)
+              throw unavailable;
+            return runtime.respond(input);
+          },
+        },
+        enqueue,
+        authorize: (input) => options.authorize(turn.threadId, work.provider, input),
+      });
+      try {
+        return await gateway.process({
+          id,
+          sessionId: turn.sessionId,
+          nod,
+          turnId: turn.id,
+          signal,
+          current,
+        });
+      } catch (error) {
+        if (error !== unavailable) throw error;
+      }
+    }
+    return false;
   };
   const refresh = () => void reconcile().catch(() => {});
   const timer = setInterval(refresh, 3000);
@@ -175,6 +205,7 @@ export async function createGatewayManager(options: {
       entries.get(key(provider, installation))?.error,
     async close() {
       closed = true;
+      changes.emit('change');
       clearInterval(timer);
       await Promise.all([...entries.values()].map(stop));
       entries.clear();

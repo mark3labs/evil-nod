@@ -47,12 +47,18 @@ export class SlackWebApi {
     private readonly baseUrl = 'https://slack.com/api/',
   ) {}
   async call(method: string, args: Json = {}, signal?: AbortSignal): Promise<Json> {
+    const json = method === 'chat.postMessage';
     let response: Response;
     try {
       response = await fetch(new URL(method, this.baseUrl), {
         method: 'POST',
-        headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(args),
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          'content-type': json ? 'application/json' : 'application/x-www-form-urlencoded',
+        },
+        body: json
+          ? JSON.stringify(args)
+          : new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)])),
         redirect: 'error',
         signal: AbortSignal.any([AbortSignal.timeout(10000), ...(signal ? [signal] : [])]),
       });
@@ -268,6 +274,7 @@ export class SlackAdapter implements GatewayProvider {
   private socket: SocketModeClient | null = null;
   private verified = false;
   private running = false;
+  private generation = 0;
   private currentIdentity: Identity | null = null;
 
   constructor(
@@ -287,7 +294,9 @@ export class SlackAdapter implements GatewayProvider {
   }
   async start(): Promise<void> {
     if (this.socket) throw new SlackError('start', 'already_started');
+    const generation = this.generation;
     const identity = await this.api.identity();
+    if (generation !== this.generation) throw new SlackError('start', 'stopped');
     if (this.socket) throw new SlackError('start', 'already_started');
     this.currentIdentity = identity;
     const socket = new SocketModeClient({
@@ -308,8 +317,10 @@ export class SlackAdapter implements GatewayProvider {
     socket.on(
       'slack_event',
       ({ ack, type, body }: { ack: () => Promise<void>; type: string; body: unknown }) => {
-        void this.handleSocketEvent(type, body, ack).catch(() =>
-          this.options.onError?.(new SlackError('ingress', 'processing_failed')),
+        void this.handleSocketEvent(type, body, ack).catch((error: unknown) =>
+          this.options.onError?.(
+            error instanceof SlackError ? error : new SlackError('ingress', 'processing_failed'),
+          ),
         );
       },
     );
@@ -324,6 +335,7 @@ export class SlackAdapter implements GatewayProvider {
     }
   }
   async stop(): Promise<void> {
+    this.generation++;
     this.running = false;
     this.verified = false;
     this.currentIdentity = null;
@@ -421,6 +433,12 @@ export class SlackSetupProvider implements ConnectorSetupProvider {
   readonly id = 'slack';
   readonly capabilities = { messages: true, directMessages: true, mentions: true };
   constructor(private readonly apiBaseUrl?: string) {}
+  listenerKey(installation: string): string {
+    const [team, app, extra] = installation.split(':');
+    if (!team || !app || extra !== undefined)
+      throw new SlackError('installation', 'invalid_format');
+    return app;
+  }
   private api(credentials: Readonly<Record<string, string>>): SlackWebApi {
     if (!credentials.botToken) throw new SlackError('credentials', 'missing_bot_token');
     return new SlackWebApi(credentials.botToken, this.apiBaseUrl);

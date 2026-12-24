@@ -40,7 +40,11 @@ export async function sharedTurn(input: {
     input.onEvent(event);
     if (event.type === 'message_start') streamed = '';
     if (event.type === 'text_delta') streamed += event.text;
-    if (event.type === 'final') answer = event.text;
+    if (event.type === 'final') {
+      answer = event.text;
+      failure = '';
+      incomplete = false;
+    }
     if (event.type === 'error') failure = event.message;
     if (
       event.type === 'message_end' &&
