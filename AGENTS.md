@@ -13,7 +13,7 @@ At the start of every session in this checkout, read and apply the [Evil Nod for
 - Redact diagnostic reports and the logs behind them before they leave the owner's runtime. Send bounded technical values (fixed choices, counts, versions, error classes, status codes) in place of names, identifiers, paths, URLs and message content, and test that a private value stays out. Redaction is best effort, so the owner reviews a report before it is sent.
 - Prefer deleting to patching ceremony. Fix a class of problem once where it is shared, not one case at a time. Breaking changes are fine; keep the code small.
 - Keep prototypes, internal research, plans, review notes and validation artifacts outside the repository.
-- Use synthetic data and disposable database schemas. Never reset the normal local database, and never call a live model, connected account or real recipient from a test.
+- Use synthetic data and disposable database schemas for automated tests. Never reset the normal local database. Real-world manual testing against the running local dev instance is allowed.
 - Analytics follow [Change analytics](docs/src/content/docs/contribute/analytics.md): bounded values and no private content.
 - Documentation lives only in `docs/`. When setup, behaviour or a safety rule changes, update the matching page in the same change and follow [Write docs](docs/src/content/docs/contribute/write-docs.mdx). Don't describe how features work in this file.
 - Before opening a pull request for a feature a user can see, offer once to make a [feature video](docs/src/content/docs/contribute/feature-videos.md) with the `feature-video` skill. Make it only on a yes.

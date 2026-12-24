@@ -3466,8 +3466,6 @@ async function initializeApplication(
                     notRun: true,
                   },
                 );
-              if (permission.policy === 'auto')
-                await validateInstructionRevision(client, ownerId, verdict.instructionRevision);
             }
             if (confirmationSession.verifiedInstructionRevision)
               await validateInstructionRevision(

@@ -9098,43 +9098,31 @@ test('permission edits freeze the reviewed tool set and bulk inclusion preserves
   assert.equal(resolvePermission(settings, 'schedule', target('write')).policy, 'standard');
 });
 
-test('a local grant classification cannot cross a turn, binding, revision or change of instructions', async () => {
-  const { createGrantReviews, grantContext } = await import('../src/server/evil/grant-review.ts');
-  const decide = createGrantReviews();
-  const grant = {
-    account: 'first',
-    tool: 'send',
-    revision: 'one',
+test('permissionBypass only allows verified auto-approved non-NOD app actions', async () => {
+  const { permissionBypass } = await import('../src/server/evil/grant-review.ts');
+  const base = {
+    policy: 'auto',
+    known: true,
+    source: 'tool',
+    account: 'a',
+    tool: 't',
     context: 'conversation',
+    revision: 'r',
+    connectionId: 'c',
+    binding: 'b',
+    scope: { account: 'a', tool: 't', context: 'conversation', source: 'tool' },
+    record: async () => {},
+    validate: async () => {},
   } as const;
-  const words = { userMessages: [{ id: 'one', at: '2026-01-01', text: 'Send the reports.' }] };
-  const key = grantContext('turn', grant, words)!;
-  await decide(key, async () => ({
-    run: true,
-    source: 'rules',
-    rule: false,
-    unrestrictedGrant: true,
-  }));
-  const refuse = async () => ({ run: false });
-  assert.equal((await decide(key, refuse)).local, true);
-  for (const other of [
-    grantContext('next', grant, words),
-    grantContext('turn', { ...grant, account: 'second' }, words),
-    grantContext('turn', { ...grant, tool: 'delete' }, words),
-    grantContext('turn', { ...grant, revision: 'two' }, words),
-    grantContext('turn', grant, {
-      userMessages: [{ ...words.userMessages[0], text: 'Ask first.' }],
-    }),
-  ]) {
-    assert.ok(other);
-    assert.deepEqual((await decide(other, refuse)).answer, { run: false });
-  }
-  assert.equal(
-    grantContext('turn', grant, {
-      userMessages: [{ ...words.userMessages[0], canAuthorize: false }],
-    }),
-    undefined,
-  );
+  assert.equal(permissionBypass(base, 'GMAIL_SEND_EMAIL', false), true);
+  assert.equal(permissionBypass(base, 'CONNECTED_MCP_CALL', false), true);
+  assert.equal(permissionBypass(base, 'NOD_schedule_create', false), false);
+  assert.equal(permissionBypass(base, 'GMAIL_SEND_EMAIL', true), false);
+  assert.equal(permissionBypass({ ...base, known: false }, 'GMAIL_SEND_EMAIL', false), false);
+  assert.equal(permissionBypass({ ...base, policy: 'standard' }, 'GMAIL_SEND_EMAIL', false), false);
+  assert.equal(permissionBypass({ ...base, policy: 'ask' }, 'GMAIL_SEND_EMAIL', false), false);
+  assert.equal(permissionBypass({ ...base, policy: 'deny' }, 'GMAIL_SEND_EMAIL', false), false);
+  assert.equal(permissionBypass(undefined, 'GMAIL_SEND_EMAIL', false), false);
 });
 
 describe('persisted setting analytics privacy', { skip: !process.env.TEST_DATABASE_URL }, () => {
