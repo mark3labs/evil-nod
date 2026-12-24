@@ -42,21 +42,50 @@ jobs:
             exit 0
           fi
           if [[ -z "$open" ]]; then
+            base=$(git rev-parse HEAD)
+            workflow_changes=$(git diff --name-only "$base...$tip" -- .github/workflows || true)
             if ! git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$tip" --silent
-            elif [[ $(git rev-parse "origin/$branch") != "$tip" ]]; then
+              git checkout -b "$branch" "$base"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              if ! git merge --no-commit --no-ff "$tip"; then
+                git checkout --ours -- .github/workflows 2>/dev/null || true
+                git rm -rf --ignore-unmatch .github/workflows
+                git checkout "$base" -- .github/workflows
+                unmerged=$(git diff --name-only --diff-filter=U)
+                if [[ -n "$unmerged" ]]; then
+                  echo 'Merge conflicts outside .github/workflows:' >&2
+                  echo "$unmerged" >&2
+                  git merge --abort
+                  exit 1
+                fi
+              else
+                git rm -rf --ignore-unmatch .github/workflows
+                git checkout "$base" -- .github/workflows
+              fi
+              git commit -m "chore(evil): sync upstream ${tip:0:12}"
+              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:refs/heads/$branch"
+              git update-ref "refs/remotes/origin/$branch" HEAD
+              git checkout "$base"
+            elif ! git merge-base --is-ancestor "$tip" "origin/$branch"; then
               echo 'Existing branch differs from upstream. Review manually.' >&2
               exit 1
             fi
+            body="Review n8n-io/nod@$tip and the sync run at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Check the application job before merging. Use a merge commit, not squash or rebase."
+            if [[ -n "$workflow_changes" ]]; then
+              body+=$'\n\nSkipped upstream workflow changes (kept `evil` workflows):\n'
+              while IFS= read -r file; do
+                body+="- \`$file\`"$'\n'
+              done <<< "$workflow_changes"
+            fi
             gh pr create --repo "$GITHUB_REPOSITORY" --base evil --head "$branch" --draft \
               --title "chore(evil): sync upstream ${tip:0:12}" \
-              --body "Review n8n-io/nod@$tip and the sync run at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Check the application job before merging. Use a merge commit, not squash or rebase."
+              --body "$body"
           fi
           number=$(gh pr view "$branch" --repo "$GITHUB_REPOSITORY" --json number --jq .number)
           echo "merge_ref=refs/pull/$number/merge" >> "$GITHUB_OUTPUT"
-          git merge-tree --write-tree HEAD "$tip"
-          git diff --check HEAD..."$tip"
-          echo "Merge and whitespace checks passed for $tip." >> "$GITHUB_STEP_SUMMARY"
+          git diff --check HEAD..."origin/$branch"
+          echo "Sync branch $branch ready for $tip." >> "$GITHUB_STEP_SUMMARY"
 
   validate:
     needs: sync
