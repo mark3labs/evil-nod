@@ -79,6 +79,7 @@ export interface ConnectedMcpServer {
 }
 
 export interface RuntimeContext {
+  sharedConversation?: true;
   proactivity?: {
     instructions: string;
     issues: Array<
@@ -396,6 +397,7 @@ export interface AgentSessionOptions extends ExecutionScope {
   lighterEffort?: boolean;
   automatic?: boolean;
   restricted?: boolean;
+  noTools?: true;
   ephemeral?: boolean;
   newRequest?: boolean;
   scheduleCache?: 'short' | 'long';

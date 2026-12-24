@@ -16,6 +16,7 @@ import { SettingRow } from '../ui/setting-row';
 import './permissions.css';
 import { RefreshCw } from '../ui/icons';
 import { EvilIcon } from './icon';
+import { Connectors } from './connectors';
 import { Apps, Defaults, History } from './panels';
 import { changes, coverage, type Account, type Permissions, type Snapshot } from './permissions';
 import { evilSection, sections } from './routes';
@@ -23,7 +24,13 @@ import '../components/account-settings.css';
 import '../components/account-region.css';
 
 const endpoint = '/api/evil/permissions';
-const icons = { General: EvilIcon, Apps: Blocks, History: CalendarClock, Permissions: ShieldCheck };
+const icons = {
+  General: EvilIcon,
+  Apps: Blocks,
+  History: CalendarClock,
+  Permissions: ShieldCheck,
+  Connectors: Blocks,
+};
 
 function failure(reason: unknown) {
   const status = reason instanceof ApiError ? ` (HTTP ${reason.status})` : '';
@@ -83,7 +90,7 @@ export default function EvilSettings({
   const [refreshing, setRefreshing] = useState<boolean | string>(false);
   const [status, setStatus] = useState('');
   const [refreshError, setRefreshError] = useState('');
-  const needed = section !== 'General';
+  const needed = section !== 'General' && section !== 'Connectors';
   useEffect(() => {
     if (!needed || data) return;
     setError('');
@@ -269,6 +276,8 @@ export default function EvilSettings({
                 )}
                 {section === 'General' ? (
                   <General />
+                ) : section === 'Connectors' ? (
+                  <Connectors />
                 ) : !data || !settings ? (
                   error ? null : (
                     <Loading />

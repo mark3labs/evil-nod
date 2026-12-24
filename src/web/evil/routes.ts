@@ -3,6 +3,7 @@ export const sections = [
   { path: '/evil-settings/permissions', label: 'Permissions' },
   { path: '/evil-settings/apps', label: 'Apps' },
   { path: '/evil-settings/history', label: 'History' },
+  { path: '/evil-settings/connectors', label: 'Connectors' },
 ] as const;
 
 export function evilSection(path: string) {

@@ -105,6 +105,7 @@ import { resemblesTaskAcknowledgement } from '../shared/task-ack.ts';
 import { createCardInteractions } from './card-interactions.ts';
 
 const queue = 'thread-drain';
+const gatewaySourcePrefix = 'evil.gateway:';
 const cardInteractions = createCardInteractions(pool, ownerId);
 const turnLeaseMs = 60_000;
 const turnHeartbeatMs = 20_000;
@@ -312,6 +313,18 @@ type ConfirmAction = {
 };
 
 export interface ThreadDependencies {
+  runGatewayTurn?: (
+    turn: {
+      id: string;
+      threadId: string;
+      sessionId: string;
+      botId: string | null;
+      prompt: string;
+      sourceId: string;
+    },
+    signal: AbortSignal,
+    current: <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>,
+  ) => Promise<boolean>;
   proactivity?: (turn: TurnRef, signal: AbortSignal) => Promise<RuntimeContext['proactivity']>;
   analytics?: CaptureAnalytics;
   currentModel?: () => { provider: string; name: string; configured: boolean };
@@ -1005,6 +1018,8 @@ export async function submitUserMessage(
 ): Promise<SubmitUserMessageResult> {
   const stop = options.stopSignal ?? stopSignal();
   validateSource(options.sourceId, options.channel);
+  if (options.sourceId?.startsWith(gatewaySourcePrefix))
+    throw new Error('Invalid turn source identity.');
   const channel = options.channel ?? 'web';
   const confirmation = {
     text,
@@ -2165,13 +2180,22 @@ function failAtLimit(turnId: string, monthlyUsd?: number) {
 }
 
 export async function startThreadWorkers(dependencies: ThreadDependencies) {
-  const stranded = await pool.query("SELECT id FROM turns WHERE owner_id=$1 AND status='running'", [
-    ownerId,
-  ]);
-  for (const turn of stranded.rows)
-    await failTurn(turn.id, dependencies.present, interrupted, {
-      cause: interruption(false, dependencies.desktopRuntime),
-    });
+  const stranded = await pool.query(
+    "SELECT id,source_id FROM turns WHERE owner_id=$1 AND status='running'",
+    [ownerId],
+  );
+  for (const turn of stranded.rows) {
+    if (String(turn.source_id ?? '').startsWith(gatewaySourcePrefix)) {
+      await pool.query(
+        "UPDATE turns SET status='failed',error='Gateway turn interrupted.',lease_expires_at=NULL,fence_token=fence_token+1,finished_at=now() WHERE id=$1 AND owner_id=$2 AND status='running'",
+        [turn.id, ownerId],
+      );
+    } else {
+      await failTurn(turn.id, dependencies.present, interrupted, {
+        cause: interruption(false, dependencies.desktopRuntime),
+      });
+    }
+  }
   await sendDrain(undefined, (await activeThread()).id);
   const start = async () =>
     (drainWorker = await boss.work<{ threadId: string }>(
@@ -2231,8 +2255,8 @@ export async function sweepExpiredTurns({
   desktop,
 }: { present?: ThreadDependencies['present']; desktop?: boolean } = {}) {
   await cardInteractions.expireOffers().catch(() => {});
-  const { rows } = await pool.query<{ id: string; thread_id: string }>(
-    `SELECT id,thread_id FROM turns
+  const { rows } = await pool.query<{ id: string; thread_id: string; source_id: string | null }>(
+    `SELECT id,thread_id,source_id FROM turns
      WHERE owner_id=$1 AND status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=now()`,
     [ownerId],
   );
@@ -2250,7 +2274,17 @@ export async function sweepExpiredTurns({
       if (renewed.rowCount) continue;
     }
     const cause = interruption(running.has(row.id), desktop);
-    if (await failTurn(row.id, present, interrupted, { cause, onlyExpired: true })) {
+    const failed = row.source_id?.startsWith(gatewaySourcePrefix)
+      ? Boolean(
+          (
+            await pool.query(
+              "UPDATE turns SET status='failed',error='Gateway turn interrupted.',lease_expires_at=NULL,fence_token=fence_token+1,finished_at=now() WHERE id=$1 AND owner_id=$2 AND status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=now()",
+              [row.id, ownerId],
+            )
+          ).rowCount,
+        )
+      : await failTurn(row.id, present, interrupted, { cause, onlyExpired: true });
+    if (failed) {
       swept++;
       sweptThreads.add(row.thread_id);
       fenced?.markLeaseLost();
@@ -2354,7 +2388,7 @@ async function drainThread(threadId: string, dependencies: ThreadDependencies) {
   for (const turn of claimed) {
     const execute = () => executeTurn(turn, dependencies);
     const work = (
-      dependencies.observeTurn
+      dependencies.observeTurn && !String(turn.source_id ?? '').startsWith(gatewaySourcePrefix)
         ? dependencies.observeTurn(turn.id, execute, turn.session_id, turnAnalyticsSession(turn))
         : execute()
     )
@@ -2635,24 +2669,28 @@ async function analyticsWork(turn: any) {
 }
 
 async function executeTurn(turn: any, dependencies: ThreadDependencies) {
+  const gatewayTurn = String(turn.source_id ?? '').startsWith(gatewaySourcePrefix);
   const startedAt = Date.now();
   const providerChannel = String(turn.channel).split(':')[0];
   let routed: Awaited<ReturnType<NonNullable<ThreadDependencies['workModel']>>>;
   let routeError: unknown;
   try {
-    routed = await dependencies.workModel?.(turn.id);
+    if (!gatewayTurn) routed = await dependencies.workModel?.(turn.id);
   } catch (error) {
     routeError = error;
   }
   const selectedModel = routed
     ? { provider: routed.provider, name: routed.name, configured: true }
-    : dependencies.currentModel?.();
+    : gatewayTurn
+      ? undefined
+      : dependencies.currentModel?.();
   const model = selectedModel?.configured
     ? analyticsModel(selectedModel.provider, selectedModel.name)
     : undefined;
-  const work = dependencies.analytics
-    ? await analyticsWork(turn).catch(() => undefined)
-    : undefined;
+  const work =
+    dependencies.analytics && !gatewayTurn
+      ? await analyticsWork(turn).catch(() => undefined)
+      : undefined;
   const scheduleDefault =
     work?.work_type === 'scheduled'
       ? await dependencies.scheduleDefault?.(turn.id as string).catch(() => undefined)
@@ -3022,6 +3060,39 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
   };
   const shared: Artifact[] = [];
   try {
+    if (gatewayTurn) {
+      try {
+        await ensureCurrent();
+        if (turn.source !== 'event' || !turn.session_id || !dependencies.runGatewayTurn)
+          throw new Error('Gateway turn unavailable.');
+        const succeeded = await dependencies.runGatewayTurn(
+          {
+            id: turnId,
+            threadId,
+            sessionId: turn.session_id,
+            botId: turn.bot_id ?? null,
+            prompt: turn.prompt,
+            sourceId: turn.source_id,
+          },
+          signal,
+          current,
+        );
+        await current((client) =>
+          finishTurn(
+            client,
+            turnId,
+            succeeded ? 'succeeded' : 'failed',
+            succeeded ? {} : { error: 'Gateway turn failed.' },
+          ),
+        );
+        outcome = succeeded ? 'succeeded' : 'failed';
+      } catch {
+        await current((client) =>
+          finishTurn(client, turnId, 'failed', { error: 'Gateway turn failed.' }),
+        ).catch(() => {});
+      }
+      return;
+    }
     if (
       (turn.source_id && (await dependencies.skipTurn?.(turn.source_id))) ||
       (turn.bot_id &&
@@ -4088,7 +4159,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
     running.delete(turnId);
     runningFences.delete(turnId);
     streamedTurns.delete(turnId);
-    dependencies.endTurn?.(turnId);
+    if (!gatewayTurn) dependencies.endTurn?.(turnId);
   }
 }
 

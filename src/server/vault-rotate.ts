@@ -13,6 +13,7 @@ export type VaultRotationSummary = {
     channel_settings: number;
     channel_session_keys: number;
     vault_key_check: number;
+    evil_gateway_installations: number;
   };
   identityFiles: number;
 };
@@ -24,6 +25,7 @@ const tableNames = [
   'channel_settings',
   'channel_session_keys',
   'vault_key_check',
+  'evil_gateway_installations',
 ] as const;
 
 type EncryptedTable = (typeof tableNames)[number];
@@ -132,6 +134,33 @@ async function rotateTable(
   oldKey: Buffer,
   newKey: Buffer,
 ) {
+  if (table === 'evil_gateway_installations') {
+    const rows = (
+      await client.query<{
+        owner_id: string;
+        provider: string;
+        installation: string;
+        ciphertext: string;
+      }>(
+        'SELECT owner_id,provider,installation,ciphertext FROM evil_gateway_installations FOR UPDATE',
+      )
+    ).rows;
+    for (const row of rows) {
+      const binding = [
+        'evil-gateway-installation-v1',
+        row.owner_id,
+        row.provider,
+        row.installation,
+      ];
+      const plaintext = openVaultValue(oldKey, binding, row.ciphertext);
+      const next = sealVaultValue(newKey, binding, plaintext);
+      await client.query(
+        'UPDATE evil_gateway_installations SET ciphertext=$1 WHERE owner_id=$2 AND provider=$3 AND installation=$4',
+        [next, row.owner_id, row.provider, row.installation],
+      );
+    }
+    return rows.length;
+  }
   if (table === 'vault_entries') {
     const rows = (
       await client.query<{ id: string; owner_id: string; origin: string; ciphertext: string }>(
@@ -274,6 +303,7 @@ export async function rotateVaultKey(
       channel_settings: 0,
       channel_session_keys: 0,
       vault_key_check: 0,
+      evil_gateway_installations: 0,
     },
     identityFiles: 0,
   };
