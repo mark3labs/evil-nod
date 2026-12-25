@@ -20,14 +20,14 @@ type Message = {
 };
 
 function allowed(binding: GatewayBinding, event: GatewayIngress) {
-  return (
-    binding.enabled &&
-    binding.users.includes(event.sender) &&
-    (event.kind === 'direct'
-      ? binding.directMessages === true
-      : binding.conversations.includes(event.conversation) &&
-        (event.targets.includes(event.identity) || binding.strictMentions === false))
-  );
+  if (!binding.enabled) return false;
+  const listed = binding.users.includes(event.sender);
+  if (event.kind === 'direct') return binding.directMessages === true && listed;
+  if (!listed && !binding.everyone) return false;
+  if (!binding.allJoined && !binding.conversations.includes(event.conversation)) return false;
+  if (event.targets.length)
+    return event.targets.length === 1 && event.targets[0] === event.identity;
+  return !!event.thread && (binding.everyMessage === true || binding.strictMentions === false);
 }
 
 export function createGatewayStore(
@@ -179,7 +179,7 @@ export function createGatewayStore(
           event.thread,
           event.kind === 'direct' ? event.sender : null,
         ]);
-        if (event.kind === 'shared' && !event.targets.length) {
+        if (event.kind === 'shared' && !event.targets.length && !current.everyMessage) {
           const roots = await client.query<{ identity: string }>(
             `SELECT DISTINCT identity FROM evil_gateway_messages WHERE owner_id=$1 AND provider=$2 AND conversation=$3 AND event->>'thread'=$4 AND status='delivered' AND event->>'kind'='shared' AND COALESCE(event->>'network',installation)=$5`,
             [
@@ -269,6 +269,18 @@ export function createGatewayStore(
         provider: message.provider,
         revision: message.revision,
         event: message.event,
+        channelAccess:
+          message.event.kind === 'shared'
+            ? {
+                joined: true,
+                verifiedMember: true,
+                trigger: message.event.targets.length
+                  ? 'mention'
+                  : current.everyMessage
+                    ? 'message'
+                    : 'follow-up',
+              }
+            : undefined,
         transcript: transcript.rows,
       };
     },

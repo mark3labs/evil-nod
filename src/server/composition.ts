@@ -2625,7 +2625,7 @@ async function initializeApplication(
     await procedureCurator.start();
     startThreadConsumers = startThreadWorkers.bind(undefined, {
       runGatewayTurn: async (turn, signal, current) => {
-        if (!gateway || !adapters.model.configured || (await ledger.reachedLimit())) return false;
+        if (!gateway) return false;
         return ledger.withTurn(turn.id, () => gateway!.run(turn, signal, current));
       },
       present: communication.present,
@@ -3689,7 +3689,11 @@ async function initializeApplication(
     ownerId,
     adapters.keyStore,
     [new SlackSetupProvider()],
-    { runtimeReady, status: (provider, installation) => gateway?.status(provider, installation) },
+    {
+      runtimeReady,
+      status: (provider, installation, revision) =>
+        gateway?.status(provider, installation, revision),
+    },
   );
   if (runtimeReady)
     gateway = await createGatewayManager({
@@ -3708,6 +3712,12 @@ async function initializeApplication(
             }),
         ],
       ]),
+      modelBlock: async () =>
+        !adapters.model.configured
+          ? 'configuration'
+          : (await ledger.reachedLimit())
+            ? 'limit'
+            : undefined,
       runtime: createGatewayRuntime({
         runTurn: async (context) => {
           const origin = await workOrigin(context.turnId);
@@ -3728,12 +3738,12 @@ async function initializeApplication(
           background: true,
         });
       },
-      authorize: async (threadId, provider, { turnId, nod, delivery }) => {
+      authorize: async (threadId, provider, { turnId, nod, delivery, channelAccess }) => {
         const { signal, ...destination } = delivery;
         const verdict = await trust.check(
           { threadId, turnId, chat: nod },
           'EVIL_GATEWAY_SEND_REPLY',
-          { provider, ...destination },
+          { provider, botId: nod, channelAccess, ...destination },
           signal,
         );
         if (verdict.confirm || verdict.basis.kind !== 'rule') return false;
