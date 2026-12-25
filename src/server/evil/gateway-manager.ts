@@ -221,6 +221,7 @@ export async function createGatewayManager(options: {
         const blocked = work.reply === null && (await options.modelBlock?.());
         if (blocked) throw new GatewayError(blocked);
         const result = await gateway.process({
+          firstAttempt: turn.firstAttempt,
           deferred: (error) => failure(entry, error.message),
           stage: (value) => {
             stage = value;

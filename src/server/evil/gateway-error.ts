@@ -10,6 +10,7 @@ const failures = {
   trust: 'Trust could not verify permission to reply.',
   rule: 'Trust blocked this reply. Check for a missing or conflicting owner rule.',
   disabled: 'The saved reply policy is disabled.',
+  verifying: 'Waiting to verify the Slack recipient before starting the reply.',
   waiting: 'Reply saved. Waiting for the connector before sending.',
   preflight: 'The connector could not verify the recipient before sending.',
   delivery: 'Delivery could not be confirmed. Check Slack before sending again.',

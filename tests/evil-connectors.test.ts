@@ -581,6 +581,8 @@ test(
         authenticate: async () => null,
         async verifyRecipient(event) {
           assert.equal(event.sender, 'alice');
+          if (event.messageId === 'limited-dm')
+            throw new ConnectorSetupError('users.info', 'ratelimited', 429);
           if (!verified) throw new Error('recipient mismatch');
         },
         async prepareDelivery(delivery) {
@@ -631,11 +633,13 @@ test(
       );
       return gateway.process({
         ...queued.at(-1)!,
+        firstAttempt: true,
         turnId: randomUUID(),
         signal: new AbortController().signal,
         current: (fn) => transaction(fn, pool),
       });
     };
+    assert.equal(await deliver('limited-dm'), 'deferred');
     await assert.rejects(deliver('mismatch'), /recipient mismatch/);
     verified = true;
     assert.equal(await deliver('private'), true);

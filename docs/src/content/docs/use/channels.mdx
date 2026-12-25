@@ -263,7 +263,7 @@ Choose **Mentions only** to require a mention every turn. **Every message** also
 
 After linking your Slack account, check the owner ID shown for the workspace. Enable **Direct messages** or choose **DMs only**. Turn on **Private owner DMs** and save. If you change bots, save the new bot first. Relinking, changing bots, changing credentials or turning off DMs turns private access off.
 
-Only your linked account can use this mode in a one-to-one DM. Try asking “What schedules do you have?” Nod can use the selected bot’s instructions, recent chat history, memory, tasks and schedules. It can read workspace files, research the public web and use connected app reads allowed by Trust. It keeps the Slack transcript separate from your Nod chat.
+Only your linked account can use this mode in a one-to-one DM. Try asking “What schedules do you have?” Nod can use the selected bot’s instructions, recent chat history, memory, tasks and schedules. It can read workspace files, research the public web and use connected app reads allowed by Trust. It keeps the Slack transcript separate from your Nod chat. Nod checks access again before reading a workspace file or using the web. Downloads from permitted app reads are staged in the workspace.
 
 Private answers go to Slack and may be retained by your workspace. Only enable this on a workspace you trust. Slack messages don’t authorize changes, start tasks or approve actions. Use Nod directly for those.
 
@@ -291,7 +291,7 @@ A connected socket means Slack can send events, not that Nod may reply. Compare 
 
 If a mention never arrives, check that the bot is active and the owner is linked. Check channel membership, subscriptions and scopes. Reinstall after changing scopes.
 
-Nod saves a generated reply before sending. If the connection drops before the send starts, Nod can resume delivery after reconnecting or restarting without generating another answer. It checks the destination and permission again. Saving new settings invalidates waiting replies. Once a send starts, Nod never repeats it automatically.
+If Slack temporarily fails to verify the recipient of a private DM, Nod retries once before starting the model. Nod saves a generated reply before sending. If the connection drops before the send starts, Nod can resume delivery after reconnecting or restarting without generating another answer. It checks the destination and permission again. Saving new settings invalidates waiting replies. Once a send starts, Nod never repeats it automatically.
 
 When available, the workspace status also shows reply counts:
 

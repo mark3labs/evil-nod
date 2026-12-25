@@ -82,7 +82,7 @@ export interface RuntimeContext {
   sharedConversation?: true;
   publicPersona?: string;
   checkWebSearch?(): Promise<void>;
-  privateDm?: true;
+  privateDm?: () => Promise<void>;
   secretRequest?(input: { id?: string; path?: string }): Promise<unknown>;
   proactivity?: {
     instructions: string;

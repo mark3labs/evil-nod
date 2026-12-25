@@ -1,3 +1,4 @@
+import { saveIntegrationFiles } from './integration-files.ts';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 
 const appResultInlineChars = 40_000;
@@ -218,6 +219,34 @@ export async function privateEmailResult(
   return result && typeof result === 'object' && !Array.isArray(result)
     ? Object.assign({ contentWithheld }, result, { contentWithheld })
     : { contentWithheld, result };
+}
+
+export async function stageAppResult(
+  action: string,
+  result: unknown,
+  save: (name: string, bytes: Uint8Array) => Promise<string>,
+  check: MailCheck,
+  signal: AbortSignal,
+  nested = false,
+  available?: () => boolean,
+) {
+  signal.throwIfAborted();
+  const saved = await saveIntegrationFiles(result, (file) => save(file.name, file.bytes));
+  signal.throwIfAborted();
+  const value = await inlineAppResult(
+    saved.value,
+    async (text) => {
+      if (available?.() === false) throw new Error('Nod’s workspace is unavailable right now');
+      return save(`${action.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80)}.json`, Buffer.from(text));
+    },
+    check,
+    signal,
+    nested,
+  );
+  signal.throwIfAborted();
+  return saved.images.length
+    ? { content: [{ type: 'text', text: JSON.stringify(value) }, ...saved.images] }
+    : value;
 }
 
 export async function inlineAppResult(

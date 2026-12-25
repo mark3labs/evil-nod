@@ -91,8 +91,7 @@ import {
   type CaptureAnalytics,
 } from './analytics.ts';
 import { attachmentKind } from '../shared/attachment-kind.ts';
-import { inlineAppResult, noMailCheck, type MailCheck } from './integration-result.ts';
-import { saveIntegrationFiles } from './integration-files.ts';
+import { stageAppResult, noMailCheck, type MailCheck } from './integration-result.ts';
 import { spendingLimitReached, spendingLimitText } from './ledger.ts';
 import type { ExecutionEvent } from '../shared/execution.ts';
 import { modelProviderNames, type ModelSelection, type WorkKind } from '../shared/models.ts';
@@ -323,6 +322,7 @@ export interface ThreadDependencies {
       threadId: string;
       sessionId: string;
       botId: string | null;
+      firstAttempt?: boolean;
       prompt: string;
       sourceId: string;
     },
@@ -3090,6 +3090,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
             threadId,
             sessionId: turn.session_id,
             botId: turn.bot_id ?? null,
+            firstAttempt: fenceToken === 1,
             prompt: turn.prompt,
             sourceId: turn.source_id,
           },
@@ -3107,6 +3108,14 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
                 row.peer ? { ...row, text: untrustedBlock('peer bot', row.text) } : row,
               ),
               join(dataRoot, 'workspaces', threadId),
+              (name, bytes, operation) =>
+                current(async () => {
+                  if (!dependencies.writeArtifact)
+                    throw new Error('Workspace file staging is unavailable.');
+                  const path = stagedUploadName(randomUUID(), name);
+                  await dependencies.writeArtifact(threadId, path, bytes, operation);
+                  return turn.bot_id ? `/workspace/${threadId}/${path}` : path;
+                }),
             );
           },
         );
@@ -3187,29 +3196,7 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       operation?.throwIfAborted();
       return name;
     };
-    const inline = async (action: string, result: unknown, operation = signal, nested = false) => {
-      operation.throwIfAborted();
-      const value = await inlineAppResult(
-        result,
-        async (text) => {
-          if (dependencies.workspaceAvailable?.() === false)
-            throw new Error('Nod’s workspace is unavailable right now');
-          return workspaceReference(
-            await stage(
-              randomUUID(),
-              `${action.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80)}.json`,
-              Buffer.from(text),
-              operation,
-            ),
-          );
-        },
-        dependencies.mailCheck ?? noMailCheck,
-        operation,
-        nested,
-      );
-      operation.throwIfAborted();
-      return value;
-    };
+
     const confirmed = await dependencies.executeConfirmation?.(turnId, signal);
     if (confirmed) turn.prompt = confirmed.prompt;
     await ensureCurrent();
@@ -3576,13 +3563,16 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
           operation.throwIfAborted();
           if (result && typeof result === 'object' && appConfirmation in result) return result;
           onReadResult?.(integrationResultSucceeded(action, result));
-          const saved = await saveIntegrationFiles(result, async (file) =>
-            workspaceReference(await stage(randomUUID(), file.name, file.bytes, operation)),
+          return stageAppResult(
+            action,
+            result,
+            async (name, bytes) =>
+              workspaceReference(await stage(randomUUID(), name, bytes, operation)),
+            dependencies.mailCheck ?? noMailCheck,
+            operation,
+            nested,
+            dependencies.workspaceAvailable,
           );
-          const value = await inline(action, saved.value, operation, nested);
-          return saved.images.length
-            ? { content: [{ type: 'text', text: JSON.stringify(value) }, ...saved.images] }
-            : value;
         },
       ),
       manage: fenced((action, args, admit) =>

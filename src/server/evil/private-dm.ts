@@ -1,6 +1,7 @@
 import type { RuntimeContext } from '../../ports/agent.ts';
 import { untrustedBlock } from '../../shared/untrusted.ts';
 import type { ThreadDependencies, TurnRef } from '../thread.ts';
+import { stageAppResult, noMailCheck } from '../integration-result.ts';
 import type { PrivateDm } from './gateway.ts';
 
 export async function respondPrivate(
@@ -8,12 +9,19 @@ export async function respondPrivate(
   check: () => Promise<void>,
   dependencies: Pick<
     ThreadDependencies,
-    'runTurn' | 'workModel' | 'taskLedger' | 'manage' | 'integration'
+    | 'runTurn'
+    | 'workModel'
+    | 'taskLedger'
+    | 'manage'
+    | 'integration'
+    | 'mailCheck'
+    | 'workspaceAvailable'
   >,
   turn: TurnRef,
   context: Partial<RuntimeContext>,
   history: RuntimeContext['history'],
   workspacePath: string,
+  save: (name: string, bytes: Uint8Array, signal: AbortSignal) => Promise<string>,
 ) {
   const { signal, sessionId, turnId } = request;
   const replies: string[] = [];
@@ -24,7 +32,7 @@ export async function respondPrivate(
   const model = await dependencies.workModel?.(turnId);
   await check();
   const result = await dependencies.runTurn({
-    privateDm: true,
+    privateDm: check,
     threadId: turn.threadId,
     sessionId,
     turnId,
@@ -68,18 +76,32 @@ export async function respondPrivate(
         sourceMessageId: null,
       });
     },
-    integration: async (action, args, callSignal, admit) => {
+    integration: async (action, args, callSignal, admit, nested) => {
       if (/^(LOCAL_FILES_|COMPUTER_|CHROME_|NOD_|CONNECTED_CLI)/i.test(action))
         return unavailable();
       await check();
-      return dependencies.integration(turn, action, args, {
-        signal: callSignal ? AbortSignal.any([signal, callSignal]) : signal,
+      const operation = callSignal ? AbortSignal.any([signal, callSignal]) : signal;
+      const result = await dependencies.integration(turn, action, args, {
+        signal: operation,
         admit: async (asks, read) => {
           if (asks || !read) return unavailable();
           await admit?.(false, true);
           await check();
         },
       });
+      await check();
+      return stageAppResult(
+        action,
+        result,
+        async (name, bytes) => {
+          await check();
+          return save(name, bytes, operation);
+        },
+        dependencies.mailCheck ?? noMailCheck,
+        operation,
+        nested,
+        dependencies.workspaceAvailable,
+      );
     },
   });
   signal.throwIfAborted();

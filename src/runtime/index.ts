@@ -1288,6 +1288,12 @@ export function createAgentRuntime(dependencies: {
             name,
             params,
             async () => {
+              if (context.privateDm) {
+                if (!['read', 'web_search', 'fetch_content', 'tool_search'].includes(name))
+                  throw new Error('Tool unavailable in private Slack DMs.');
+                await context.privateDm();
+                assertActive();
+              }
               if (!admitted) return run();
               await admitted.gate.admit(false);
               assertActive();

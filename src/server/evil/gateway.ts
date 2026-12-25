@@ -9,6 +9,17 @@ import {
 } from '../../shared/evil/gateway.ts';
 import type { GatewayStore } from './gateway-store.ts';
 
+function transient(error: unknown) {
+  return (
+    error instanceof ConnectorSetupError &&
+    (error.code === 'transport_error' ||
+      error.code === 'ratelimited' ||
+      error.code === 'not_running' ||
+      error.status === 429 ||
+      (error.status ?? 0) >= 500)
+  );
+}
+
 type Current = <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>;
 export type PrivateDm = (
   input: Parameters<GatewayRuntime['respond']>[0],
@@ -74,6 +85,7 @@ export function createGateway(options: {
       turnId: string;
       signal: AbortSignal;
       current: Current;
+      firstAttempt?: boolean;
       deferred?(error: GatewayError): void;
       stage?(stage: 'model' | 'trust' | 'delivery'): void;
     }) {
@@ -114,7 +126,14 @@ export function createGateway(options: {
         if (initial.privateDm) {
           if (!options.privateDm) throw new GatewayError('preflight');
           input.stage?.('delivery');
-          await check();
+          try {
+            await check();
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!input.firstAttempt || !transient(error)) throw error;
+            input.deferred?.(new GatewayError('verifying', error));
+            return 'deferred' as const;
+          }
           input.stage?.('model');
           text = await options.privateDm(request, check);
         } else
@@ -162,15 +181,7 @@ export function createGateway(options: {
         send = await provider.prepareDelivery(delivery);
       } catch (error) {
         signal.throwIfAborted();
-        if (
-          options.connected?.() === false ||
-          (error instanceof ConnectorSetupError &&
-            (error.code === 'transport_error' ||
-              error.code === 'ratelimited' ||
-              error.code === 'not_running' ||
-              error.status === 429 ||
-              (error.status ?? 0) >= 500))
-        ) {
+        if (options.connected?.() === false || transient(error)) {
           input.deferred?.(new GatewayError('waiting', error));
           return 'deferred' as const;
         }
