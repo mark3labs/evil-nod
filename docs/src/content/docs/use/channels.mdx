@@ -246,7 +246,7 @@ Both channels have task controls. `/tasks` lists open tasks, with one message pe
 
 ## Slack messaging in Evil Nod
 
-**Experimental.** Open **Evil Settings → Connectors → Slack**. This is separate from connecting Slack as an app. Each Slack app maps to one active bot, not the main assistant. A Slack conversation never becomes your last private delivery destination.
+**Experimental.** Open **Evil Settings → Connectors → Slack**. This is separate from connecting Slack as an app. Choose **Nod (Primary)** to connect your main assistant without creating another bot, or select an active bot. Slack conversations are isolated by default. A Slack conversation never becomes your last private delivery destination.
 
 1. Choose **Add workspace**, select a bot and choose **Copy manifest**. In [Slack apps](https://api.slack.com/apps), choose **Create New App → From a manifest**, select the workspace and paste the JSON. For a reserved name such as `General`, the manifest uses `nod-general` as the Slack bot name. Create a separate app for each bot and workspace. Slack distributes events across connections to the same app.
 2. Install the app under **OAuth & Permissions** and copy the bot token. In **Basic Information**, create an app-level token with just `connections:write`. The manifest sets up [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/), bot permissions, events and the Messages tab. You don't need a public callback.
@@ -259,6 +259,22 @@ For tighter access, choose **Selected channels** and load the joined channels, o
 
 Choose **Mentions only** to require a mention every turn. **Every message** also responds to eligible human messages without a mention, including new threads. This can increase model costs. Messages targeting a different bot are ignored.
 
+### Use your Nod’s context in a private DM
+
+After linking your Slack account, check the owner ID shown for the workspace. Enable **Direct messages** or choose **DMs only**. Turn on **Private owner DMs** and save. If you change bots, save the new bot first. Relinking, changing bots, changing credentials or turning off DMs turns private access off.
+
+Only your linked account can use this mode in a one-to-one DM. Try asking “What schedules do you have?” Nod can use the selected bot’s instructions, recent chat history, memory, tasks and schedules. It can read workspace files, research the public web and use connected app reads allowed by Trust. It keeps the Slack transcript separate from your Nod chat. Nod checks access again before reading a workspace file or using the web. Downloads from permitted app reads are staged in the workspace.
+
+Private answers go to Slack and may be retained by your workspace. Only enable this on a workspace you trust. Slack messages don’t authorize changes, start tasks or approve actions. Use Nod directly for those.
+
+Channels and other members’ DMs stay isolated. To give those conversations a role, fill in **Public persona**, for example “Help our team plan content research.” Leave out anything private.
+
+### Allow web search in a Slack channel
+
+Choose **Load channels** under **Joined channels**. If you use **Selected channels**, select the channel first. Open **Channel settings** below its name, turn on **Public web search** and choose **Save settings**. Search is off by default, including in newly joined channels. Queries go to the search provider and may include information from that conversation. Only enable search where that’s appropriate.
+
+Use **Channel persona** for instructions that everyone in that channel may see. Leave it empty to use the workspace’s public persona. Neither setting grants access to private Nod data. Changing the channel access mode clears channel overrides.
+
 ### Choose when the bot may reply
 
 - **Automatic** allows replies to eligible messages in the same Slack thread or DM without a separate owner rule. It doesn't let the bot start conversations or expand its audience.
@@ -267,7 +283,7 @@ Choose **Mentions only** to require a mention every turn. **Every message** also
 
 With **Automatic**, Trust checks the saved access settings instead of asking a model to interpret your written rules. Use **Owner rules** if those rules limit what the bot may send. Missing identity or membership details block delivery.
 
-Everyone who can see a channel can see replies, even if they cannot invoke the bot. Only accepted messages and replies from the same conversation are used as context. Messages are untrusted. Shared sessions have no connected tools, private bot instructions, memory, files, tasks, approvals, browser or Vault. Saving access settings starts fresh session histories. The server stores connector credentials encrypted and keeps accepted conversation data in PostgreSQL.
+Everyone who can see a channel can see replies, even if they cannot invoke the bot. Shared sessions use only the public persona and accepted messages and replies from that Slack conversation. Messages are untrusted. Apart from optional public search, shared sessions have no tools, private bot instructions, memory, files, tasks, approvals, browser or Vault. Saving access settings starts fresh session histories. The server stores connector credentials encrypted and keeps accepted conversation data in PostgreSQL.
 
 ### Troubleshoot missing Slack replies
 
@@ -275,7 +291,7 @@ A connected socket means Slack can send events, not that Nod may reply. Compare 
 
 If a mention never arrives, check that the bot is active and the owner is linked. Check channel membership, subscriptions and scopes. Reinstall after changing scopes.
 
-Nod saves a generated reply before sending. If the connection drops before the send starts, Nod can resume delivery after reconnecting or restarting without generating another answer. It checks the destination and permission again. Saving new settings invalidates waiting replies. Once a send starts, Nod never repeats it automatically.
+If Slack temporarily fails to verify the recipient of a private DM, Nod retries once before starting the model. Nod saves a generated reply before sending. If the connection drops before the send starts, Nod can resume delivery after reconnecting or restarting without generating another answer. It checks the destination and permission again. Saving new settings invalidates waiting replies. Once a send starts, Nod never repeats it automatically.
 
 When available, the workspace status also shows reply counts:
 

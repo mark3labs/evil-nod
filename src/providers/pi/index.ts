@@ -662,7 +662,7 @@ export function createPiAgent(options: {
   const turnModels = new Map<string, string>();
   return {
     async open(input) {
-      if (input.noTools) input = { ...input, restricted: true, tools: [] };
+      if (input.noTools || input.channelSearch) input = { ...input, restricted: true, tools: [] };
       if (disposed) throw new Error('The agent service has stopped.');
       const resolved = await options.resolve?.(input.model);
       const [access, ...backups] = resolved === undefined ? [] : [resolved].flat();
@@ -949,7 +949,13 @@ export function createPiAgent(options: {
         if (prior.some(isOwnerContext)) dropSupersededContext(manager, input.ownerContext);
         startRequest(manager);
       }
-      const sandboxTools = input.restricted ? [] : createSandbox(input.workspace, input.timeZone);
+      const channelSearch = input.channelSearch && input.restricted && !input.noTools;
+      const privateDm = input.privateDm && !input.noTools && !channelSearch;
+      const sandboxTools = privateDm
+        ? createSandbox(input.workspace, input.timeZone).filter((tool) => tool.name === 'read')
+        : input.restricted
+          ? []
+          : createSandbox(input.workspace, input.timeZone);
       const byName = new Map(input.tools.map((tool) => [tool.name, tool]));
       const activate = (names: string[]) => {
         if (!activation || !names.length) return;
@@ -1077,7 +1083,8 @@ export function createPiAgent(options: {
         cwd: input.workspace.path,
         agentDir: directory,
         settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
-        additionalExtensionPaths: input.restricted ? [] : [webExtension],
+        additionalExtensionPaths:
+          input.restricted && !privateDm && !channelSearch ? [] : [webExtension],
         extensionFactories: [
           (pi: ExtensionAPI) => {
             activation = pi;
@@ -1323,6 +1330,13 @@ export function createPiAgent(options: {
         const web = extension.path === webExtension;
         for (const [name, registered] of extension.tools) {
           const search = name === 'web_search';
+          if (
+            (channelSearch && (!web || !search)) ||
+            (privateDm && web && !search && name !== 'fetch_content')
+          ) {
+            extension.tools.delete(name);
+            continue;
+          }
           extension.tools.set(name, {
             ...registered,
             definition: {
@@ -1348,6 +1362,7 @@ export function createPiAgent(options: {
                   ? {
                       ...visibleWebParameters(params as Record<string, unknown>),
                       ...(search ? { workflow: 'none' } : {}),
+                      ...(channelSearch ? { includeContent: false } : {}),
                     }
                   : params;
                 const result = await input.runTool(
@@ -1479,7 +1494,8 @@ export function createPiAgent(options: {
         sessionManager: manager,
         settingsManager: settings,
       });
-      if (budget.compact && !input.noTools) session.setActiveToolsByName(compactTools);
+      if (channelSearch) session.setActiveToolsByName(['web_search']);
+      else if (budget.compact && !input.noTools) session.setActiveToolsByName(compactTools);
       if (disposed) {
         session.dispose();
         throw new Error('The agent service has stopped.');

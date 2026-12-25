@@ -470,6 +470,8 @@ export function createAgentRuntime(dependencies: {
     const context: RuntimeContext = input.sharedConversation
       ? {
           sharedConversation: true,
+          publicPersona: input.publicPersona,
+          checkWebSearch: input.checkWebSearch,
           model: input.model,
           threadId: input.threadId,
           sessionId: input.sessionId,
@@ -619,6 +621,8 @@ export function createAgentRuntime(dependencies: {
           model: context.model,
           execution,
           prompt: context.prompt,
+          publicPersona: context.publicPersona,
+          checkWebSearch: context.checkWebSearch,
           history: context.history,
           signal,
           reply: (text) => context.reply(text),
@@ -1284,6 +1288,12 @@ export function createAgentRuntime(dependencies: {
             name,
             params,
             async () => {
+              if (context.privateDm) {
+                if (!['read', 'web_search', 'fetch_content', 'tool_search'].includes(name))
+                  throw new Error('Tool unavailable in private Slack DMs.');
+                await context.privateDm();
+                assertActive();
+              }
               if (!admitted) return run();
               await admitted.gate.admit(false);
               assertActive();
@@ -1307,6 +1317,8 @@ export function createAgentRuntime(dependencies: {
         ]
           .filter(
             (tool) =>
+              (!context.privateDm ||
+                ['memory', 'nod', 'apps', 'send_message'].includes(tool.name)) &&
               (!turn.execution.parentRunId || !parentTools.has(tool.name)) &&
               (tool.name !== 'bot' || !context.background || Boolean(context.taskContext)) &&
               (!context.proactivity ||
@@ -1853,6 +1865,7 @@ export function createAgentRuntime(dependencies: {
         automatic: Boolean(context.automatic),
         contextRestart: context.contextRestart,
         ...(context.proactivity ? { restricted: true } : {}),
+        ...(context.privateDm ? { privateDm: true, ephemeral: true, restricted: true } : {}),
         newRequest: !context.resumed,
         ...(context.scheduleCache ? { scheduleCache: context.scheduleCache } : {}),
         ...(sessionId === threadId && !context.proactivity && dependencies.keepWarm

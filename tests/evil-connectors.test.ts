@@ -4,6 +4,7 @@ import test, { type TestContext } from 'node:test';
 import Fastify from 'fastify';
 import pg from 'pg';
 import { ModelRequestError } from '../src/ports/agent.ts';
+import { gatewayBotId, primaryNod } from '../src/server/evil/gateway-target.ts';
 import { createGatewayRuntime } from '../src/server/evil/gateway-runtime.ts';
 import {
   ConnectorSetupError,
@@ -56,9 +57,10 @@ async function fixture(t: TestContext, runtimeReady: boolean) {
       return { installation: workspace ?? installation, identity };
     },
     async conversations() {
-      throw new Error('Unexpected provider access');
+      return [{ id: 'new-channel', name: 'Synthetic' }];
     },
-    async user() {
+    async user(_credentials, user) {
+      if (user === 'bob') return { id: user, name: 'Synthetic member' };
       throw new Error('Unexpected identity lookup');
     },
   };
@@ -278,10 +280,18 @@ test(
 );
 
 test(
-  'linked messaging waits for reconnect and fences cancelled or disconnected DMs',
+  'primary Nod waits for reconnect and fences cancelled or disconnected DMs without sub-bots',
   options,
   async (t) => {
-    const { owner, pool, input } = await fixture(t, true);
+    const { app, owner, pool, input } = await fixture(t, true);
+    await pool.query("DELETE FROM bots WHERE owner_id='owner-0'");
+    const response = await app.inject({ method: 'GET', url, headers });
+    const targets = response.json().bots;
+    assert.deepEqual(
+      targets.map((target: { id: string }) => target.id),
+      [primaryNod],
+    );
+    input.policy.botId = targets[0].id;
     const saved = await owner.save('slack', input);
     const { code } = await owner.beginLink('slack', installation, saved.revision);
     await owner.handleLink('slack', installation, 'alice', code);
@@ -397,7 +407,7 @@ test(
           id: randomUUID(),
           threadId: randomUUID(),
           sessionId: work.sessionId,
-          botId: work.nod,
+          botId: gatewayBotId(work.nod),
           prompt: '',
           sourceId: 'evil.gateway:' + work.id,
         },
@@ -539,9 +549,113 @@ test(
       await intake({ messageId: 'unmentioned', sender: 'alice', targets: [] }),
       'denied',
     );
-    const direct = await owner.save('slack', {
+    const privatePolicy = {
+      ...team,
+      users: ['bob'],
+      privateOwnerDm: true,
+      publicPersona: 'Synthetic guide',
+      channelSettings: [{ channel: 'new-channel', persona: 'Research guide', webSearch: true }],
+    };
+    const optedIn = await owner.save('slack', {
       installation,
       revision: restricted.revision,
+      policy: privatePolicy,
+    });
+    const { createGateway: gatewayForDm } = await import('../src/server/evil/gateway.ts');
+    const sentDm: string[] = [];
+    let verified = false;
+    let revoked = false;
+    const gateway = gatewayForDm({
+      store,
+      revision: optedIn.revision,
+      provider: {
+        id: 'slack',
+        capabilities: {
+          messages: true,
+          directMessages: true,
+          shared: true,
+          threads: true,
+          mentions: true,
+          discovery: false,
+        },
+        authenticate: async () => null,
+        async verifyRecipient(event) {
+          assert.equal(event.sender, 'alice');
+          if (event.messageId === 'limited-dm')
+            throw new ConnectorSetupError('users.info', 'ratelimited', 429);
+          if (!verified) throw new Error('recipient mismatch');
+        },
+        async prepareDelivery(delivery) {
+          return async () => {
+            sentDm.push(delivery.text);
+          };
+        },
+      },
+      async privateDm(request, check) {
+        await check();
+        assert.ok(verified);
+        if (revoked) {
+          const link = await owner.beginLink('slack', installation, optedIn.revision);
+          await owner.handleLink('slack', installation, 'new-owner', link.code);
+        }
+        return 'synthetic-private';
+      },
+      runtime: {
+        async respond(request) {
+          if (request.text === 'channel') {
+            assert.equal(request.publicPersona, 'Research guide');
+            await request.checkWebSearch!();
+          } else {
+            assert.equal(request.checkWebSearch, undefined);
+            assert.equal(request.publicPersona, 'Synthetic guide');
+          }
+          assert.ok(!JSON.stringify(request).includes('synthetic-private'));
+          return 'public';
+        },
+      },
+      async enqueue() {
+        assert.fail();
+      },
+      authorize: async () => async () => {},
+    });
+    const deliver = async (messageId: string, shared = false, sender = 'alice') => {
+      assert.equal(
+        await intake({
+          messageId,
+          text: messageId,
+          sender,
+          conversation: messageId === 'unconfigured' ? 'another-channel' : 'new-channel',
+          ...(shared
+            ? {}
+            : { kind: 'direct' as const, conversation: 'dm', thread: null, targets: [] }),
+        }),
+        'accepted',
+      );
+      return gateway.process({
+        ...queued.at(-1)!,
+        firstAttempt: true,
+        turnId: randomUUID(),
+        signal: new AbortController().signal,
+        current: (fn) => transaction(fn, pool),
+      });
+    };
+    assert.equal(await deliver('limited-dm'), 'deferred');
+    await assert.rejects(deliver('mismatch'), /recipient mismatch/);
+    verified = true;
+    assert.equal(await deliver('private'), true);
+    assert.equal(await deliver('channel', true), true);
+    assert.equal(await deliver('unconfigured', true), true);
+    assert.equal(await deliver('other-dm', false, 'bob'), true);
+    revoked = true;
+    assert.equal(await deliver('revoked'), false);
+    assert.deepEqual(sentDm, ['synthetic-private', 'public', 'public', 'public']);
+    const [relinked] = await owner.list();
+    assert.equal(relinked.policy.privateOwnerDm, false);
+    const link = await owner.beginLink('slack', installation, relinked.revision);
+    await owner.handleLink('slack', installation, 'alice', link.code);
+    const direct = await owner.save('slack', {
+      installation,
+      revision: (await owner.list())[0].revision,
       policy: { ...input.policy, enabled: true, channels: 'none' },
     });
     assert.equal(await intake({ messageId: 'disabled', sender: 'alice' }), 'denied');
@@ -564,10 +678,12 @@ test(
     const auto = await owner.save('slack', {
       installation,
       revision: disabled.revision,
-      policy: { ...team, replyPolicy: 'automatic' },
+      policy: { ...team, botId: primaryNod, replyPolicy: 'automatic' },
     });
     assert.equal(await intake({ messageId: 'resume' }), 'accepted');
     const job = queued.at(-1)!;
+    assert.equal(job.nod, primaryNod);
+    assert.notEqual(job.sessionId, queued[0].sessionId);
     await pool.query(
       `CREATE TABLE turns(id uuid,owner_id text,thread_id uuid,session_id uuid, bot_id uuid,channel text,source text,source_id text,status text,started_at timestamptz,lease_expires_at timestamptz,fence_token int,outside_action_at timestamptz)`,
     );
@@ -575,7 +691,7 @@ test(
     const threadId = randomUUID();
     await pool.query(
       `INSERT INTO turns(id,owner_id,thread_id,session_id,bot_id,channel,source,source_id,status,fence_token) VALUES($1,'owner-0',$2,$3,$4,'evil_gateway','event',$5,'running',1)`,
-      [turnId, threadId, job.sessionId, job.nod, 'evil.gateway:' + job.id],
+      [turnId, threadId, job.sessionId, null, 'evil.gateway:' + job.id],
     );
     const { createTrust } = await import('../src/server/trust.ts');
     const trust = createTrust({

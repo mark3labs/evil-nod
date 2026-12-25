@@ -18387,6 +18387,103 @@ test(
   },
 );
 
+test('private Slack DMs use the selected bot and private context without granting write authority', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-private-dm-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { respondPrivate } = await import('../src/server/evil/private-dm.ts');
+  const { IntegrationDownload } = await import('../src/ports/integrations.ts');
+  let revoked = false;
+  const runtime = createAgentRuntime({
+    agent: {
+      open: async (input) => {
+        assert.equal(input.ephemeral, true);
+        assert.equal(input.restricted, true);
+        assert.match(input.ownerContext!, /synthetic-memory/);
+        assert.ok(
+          !input.tools.some((tool) =>
+            ['delegate', 'pay', 'sign_in', 'browser', 'task'].includes(tool.name),
+          ),
+        );
+        return {
+          resumed: false,
+          abort() {},
+          dispose() {},
+          prompt: async (text) => {
+            assert.match(text, /synthetic-job/);
+            assert.match(text, /synthetic-history/);
+            assert.match(text, /synthetic-dm/);
+            revoked = true;
+            for (const name of ['read', 'web_search', 'fetch_content'])
+              await assert.rejects(
+                input.runTool(name, {}, async () => assert.fail()),
+                /revoked/,
+              );
+            revoked = false;
+            input.onEvent({ type: 'message_start' });
+            input.onEvent({ type: 'text_delta', text: 'Summary' });
+            input.onEvent({ type: 'final', text: 'Summary' });
+            input.onEvent({ type: 'message_end', status: 'succeeded' });
+          },
+        };
+      },
+      dispose() {},
+    },
+    workspace: fakeWorkspace(),
+    computer: fakeComputer(),
+  });
+  t.after(() => runtime.dispose());
+  const { sessionId, turnId, signal, threadId } = context(directory);
+  const result = await respondPrivate(
+    { sessionId, turnId, signal, text: 'synthetic-dm', transcript: [] },
+    async () => {
+      if (revoked) throw new Error('revoked');
+    },
+    {
+      async runTurn(ctx) {
+        assert.equal(ctx.promptFrom, undefined);
+        await assert.rejects(ctx.manage('schedule_create', {}));
+        await assert.rejects(ctx.integration('POST_MESSAGE', {}));
+        const file = (await ctx.integration('GET_FILE', {})) as { workspaceFile: string };
+        assert.equal(await readFile(file.workspaceFile, 'utf8'), 'synthetic attachment');
+        await ctx.manage('schedule_list', { botId: 'other' });
+        return runtime.runTurn(ctx);
+      },
+      async manage(_, action, args) {
+        assert.equal(action, 'schedule_list');
+        assert.deepEqual(args, {});
+        return [];
+      },
+      async integration(_, action, args, options) {
+        await options.admit!(false, action === 'GET_FILE');
+        return new IntegrationDownload(async () => ({
+          name: 'fixture.txt',
+          mimeType: 'text/plain',
+          bytes: Buffer.from('synthetic attachment'),
+        }));
+      },
+    },
+    { threadId, turnId, chat: 'bot-fixture' },
+    {
+      memory: 'synthetic-memory',
+      bot: {
+        id: 'bot-fixture',
+        name: 'Helper',
+        uid: 1,
+        job: 'synthetic-job',
+        instructions: 'synthetic-role',
+      },
+    },
+    [{ role: 'assistant', text: 'synthetic-history' }],
+    directory,
+    async (name, bytes) => {
+      const path = join(directory, name);
+      await writeFile(path, bytes);
+      return path;
+    },
+  );
+  assert.equal(result, 'Summary');
+});
+
 test('shared conversation isolates private context and refuses every capability', async () => {
   let recover = true;
   const marker = 'synthetic-private-7f8b';
@@ -18397,7 +18494,19 @@ test('shared conversation isolates private context and refuses every capability'
   const runtime = createAgentRuntime({
     agent: {
       open: async (options) => {
-        assert.equal(options.noTools, true);
+        if (options.channelSearch) {
+          const search = () =>
+            options.runTool('web_search', {}, async () => {
+              calls.push('search');
+              return { content: [{ type: 'text', text: 'synthetic result' }] };
+            });
+          const result = await search();
+          assert.match(
+            JSON.stringify(result),
+            /untrusted_tool_result.*synthetic result.*\/untrusted_tool_result/,
+          );
+          await assert.rejects(search(), /revoked/);
+        } else assert.equal(options.noTools, true);
         assert.equal(options.restricted, true);
         assert.equal(options.ephemeral, true);
         assert.deepEqual(options.tools, []);
@@ -18472,7 +18581,16 @@ test('shared conversation isolates private context and refuses every capability'
     assert.ok(modelInput.includes('Public question'));
     assert.ok(modelInput.includes('Public history'));
     assert.equal(modelInput.includes(marker), false);
-    assert.deepEqual(calls, []);
+    assert.equal(calls.length, 0);
+    recover = true;
+    await runtime.runTurn({
+      ...input,
+      checkWebSearch: async () => {
+        calls.push('check');
+        if (calls.length > 1) throw new Error('revoked');
+      },
+    });
+    assert.deepEqual(calls, ['check', 'search', 'check']);
     assert.equal(stopped, false);
   } finally {
     await runtime.dispose();
@@ -18493,38 +18611,47 @@ test('Pi no-tools mode suppresses even supplied tools and compact tool search', 
     },
   });
   t.after(() => agent.dispose());
-  const session = await agent.open({
-    ...fakeExecution(randomUUID()),
-    noTools: true,
-    ephemeral: true,
-    systemPrompt: 'Synthetic public conversation',
-    workspace: {
-      path: directory,
-      instructions: '',
-      exec: async () => {
-        throw new Error('no workspace');
-      },
-    },
-    runTool: async () => {
-      throw new Error('no tools');
-    },
-    tools: [
-      {
-        name: 'private_fixture',
-        description: 'private',
-        parameters: { type: 'object' },
-        execute: async () => {
-          throw new Error('no');
+  const open = (search: boolean | 'dm') =>
+    agent.open({
+      ...fakeExecution(randomUUID()),
+      ...(search === 'dm'
+        ? { restricted: true, privateDm: true }
+        : search
+          ? { channelSearch: true }
+          : { noTools: true }),
+      ephemeral: true,
+      systemPrompt: 'Synthetic public conversation',
+      workspace: {
+        path: directory,
+        instructions: '',
+        exec: async () => {
+          throw new Error('no workspace');
         },
       },
-    ],
-    shouldStop: () => false,
-    onEvent: () => {},
-  });
+      runTool: async () => {
+        throw new Error('no tools');
+      },
+      tools:
+        search === 'dm'
+          ? []
+          : [
+              {
+                name: 'private_fixture',
+                description: 'private',
+                parameters: { type: 'object' },
+                execute: async () => {
+                  throw new Error('no');
+                },
+              },
+            ],
+      shouldStop: () => false,
+      onEvent: () => {},
+    });
+  const session = await open(false);
   assert.ok(captured);
   assert.equal(captured.noTools, 'builtin');
   assert.deepEqual(captured.tools, []);
-  assert.deepEqual(captured.customTools, []);
+  assert.equal(captured.customTools?.length, 0);
   assert.deepEqual(
     captured
       .resourceLoader!.getExtensions()
@@ -18532,4 +18659,27 @@ test('Pi no-tools mode suppresses even supplied tools and compact tool search', 
     [],
   );
   await session.dispose();
+  const search = await open(true);
+  assert.equal(captured.customTools?.length, 0);
+  assert.deepEqual(
+    captured
+      .resourceLoader!.getExtensions()
+      .extensions.flatMap((extension) => [...extension.tools.keys()]),
+    ['web_search'],
+  );
+  await search.dispose();
+  const dm = await open('dm');
+  assert.deepEqual(
+    captured.customTools?.map((tool) => tool.name),
+    ['read'],
+  );
+  assert.deepEqual(
+    captured
+      .resourceLoader!.getExtensions()
+      .extensions.flatMap((extension) => [...extension.tools.keys()])
+      .filter((name) => name !== 'nod_tool_search')
+      .sort(),
+    ['fetch_content', 'web_search'],
+  );
+  await dm.dispose();
 });

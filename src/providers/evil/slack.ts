@@ -384,7 +384,10 @@ export class SlackAdapter implements GatewayProvider {
     await this.options.onIngress(event);
     await ack();
   }
-  async prepareDelivery(input: Parameters<GatewayProvider['prepareDelivery']>[0]) {
+  async verifyRecipient(event: GatewayIngress, signal: AbortSignal) {
+    await this.verifyDestination({ ...event, participant: event.sender, signal });
+  }
+  private async verifyDestination(input: Parameters<GatewayProvider['prepareDelivery']>[0]) {
     const identity = this.currentIdentity;
     if (
       !this.running ||
@@ -414,6 +417,10 @@ export class SlackAdapter implements GatewayProvider {
       input.signal,
     );
     if (!this.running || !this.verified) throw new SlackError('delivery', 'not_running');
+    return identity;
+  }
+  async prepareDelivery(input: Parameters<GatewayProvider['prepareDelivery']>[0]) {
+    const identity = await this.verifyDestination(input);
     return async () => {
       input.signal.throwIfAborted();
       if (!this.running || !this.verified || this.currentIdentity !== identity)

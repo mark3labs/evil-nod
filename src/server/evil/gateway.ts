@@ -9,7 +9,22 @@ import {
 } from '../../shared/evil/gateway.ts';
 import type { GatewayStore } from './gateway-store.ts';
 
+function transient(error: unknown) {
+  return (
+    error instanceof ConnectorSetupError &&
+    (error.code === 'transport_error' ||
+      error.code === 'ratelimited' ||
+      error.code === 'not_running' ||
+      error.status === 429 ||
+      (error.status ?? 0) >= 500)
+  );
+}
+
 type Current = <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>;
+export type PrivateDm = (
+  input: Parameters<GatewayRuntime['respond']>[0],
+  check: () => Promise<void>,
+) => Promise<string>;
 export type GatewayAuthorization = {
   id: string;
   turnId: string;
@@ -44,6 +59,7 @@ export function createGateway(options: {
   store: GatewayStore;
   provider: GatewayProvider;
   runtime: GatewayRuntime;
+  privateDm?: PrivateDm;
   enqueue(client: PoolClient, item: { id: string; sessionId: string; nod: string }): Promise<void>;
   connected?(): boolean;
   authorize(input: GatewayAuthorization): Promise<false | ((client: PoolClient) => Promise<void>)>;
@@ -69,6 +85,7 @@ export function createGateway(options: {
       turnId: string;
       signal: AbortSignal;
       current: Current;
+      firstAttempt?: boolean;
       deferred?(error: GatewayError): void;
       stage?(stage: 'model' | 'trust' | 'delivery'): void;
     }) {
@@ -85,13 +102,46 @@ export function createGateway(options: {
       let text = initial.reply;
       if (text === null) {
         input.stage?.('model');
-        text = await runtime.respond({
+        const request = {
           text: initial.event.text,
           transcript: initial.transcript,
           sessionId,
           turnId,
           signal,
-        });
+        };
+        const check = async () => {
+          if (!provider.verifyRecipient) throw new GatewayError('preflight');
+          await provider.verifyRecipient(initial.event, signal);
+          const valid = await current((client) =>
+            store.load(client, id, sessionId, nod, 'pending'),
+          );
+          if (
+            !valid ||
+            valid.privateDm !== initial.privateDm ||
+            valid.webSearch !== initial.webSearch ||
+            options.connected?.() === false
+          )
+            throw new GatewayError('changed');
+        };
+        if (initial.privateDm) {
+          if (!options.privateDm) throw new GatewayError('preflight');
+          input.stage?.('delivery');
+          try {
+            await check();
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!input.firstAttempt || !transient(error)) throw error;
+            input.deferred?.(new GatewayError('verifying', error));
+            return 'deferred' as const;
+          }
+          input.stage?.('model');
+          text = await options.privateDm(request, check);
+        } else
+          text = await runtime.respond({
+            ...request,
+            publicPersona: initial.publicPersona,
+            checkWebSearch: initial.webSearch ? check : undefined,
+          });
         signal.throwIfAborted();
         if (typeof text !== 'string' || !text.trim() || text.length > 100_000)
           throw new Error('Gateway runtime returned an invalid response.');
@@ -131,15 +181,7 @@ export function createGateway(options: {
         send = await provider.prepareDelivery(delivery);
       } catch (error) {
         signal.throwIfAborted();
-        if (
-          options.connected?.() === false ||
-          (error instanceof ConnectorSetupError &&
-            (error.code === 'transport_error' ||
-              error.code === 'ratelimited' ||
-              error.code === 'not_running' ||
-              error.status === 429 ||
-              (error.status ?? 0) >= 500))
-        ) {
+        if (options.connected?.() === false || transient(error)) {
           input.deferred?.(new GatewayError('waiting', error));
           return 'deferred' as const;
         }
