@@ -80,6 +80,7 @@ export interface ConnectedMcpServer {
 
 export interface RuntimeContext {
   sharedConversation?: true;
+  secretRequest?(input: { id?: string; path?: string }): Promise<unknown>;
   proactivity?: {
     instructions: string;
     issues: Array<

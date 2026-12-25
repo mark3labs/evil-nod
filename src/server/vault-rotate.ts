@@ -3,6 +3,8 @@ import { open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Pool, PoolClient } from 'pg';
 import { transaction } from './transaction.ts';
+import { apiSecretBinding } from './evil/secret-binding.ts';
+import type { ApiSecret } from '../shared/evil/secrets.ts';
 import { openVaultValue, sealVaultValue } from './vault-crypto.ts';
 
 export type VaultRotationSummary = {
@@ -14,6 +16,7 @@ export type VaultRotationSummary = {
     channel_session_keys: number;
     vault_key_check: number;
     evil_gateway_installations: number;
+    evil_api_secrets: number;
   };
   identityFiles: number;
 };
@@ -26,6 +29,7 @@ const tableNames = [
   'channel_session_keys',
   'vault_key_check',
   'evil_gateway_installations',
+  'evil_api_secrets',
 ] as const;
 
 type EncryptedTable = (typeof tableNames)[number];
@@ -134,6 +138,21 @@ async function rotateTable(
   oldKey: Buffer,
   newKey: Buffer,
 ) {
+  if (table === 'evil_api_secrets') {
+    const { rows } = await client.query<ApiSecret & { owner_id: string; ciphertext: string }>(
+      'SELECT * FROM evil_api_secrets FOR UPDATE',
+    );
+    for (const row of rows) {
+      const binding = apiSecretBinding(row.owner_id, row);
+      const next = sealVaultValue(newKey, binding, openVaultValue(oldKey, binding, row.ciphertext));
+      await client.query('UPDATE evil_api_secrets SET ciphertext=$1 WHERE owner_id=$2 AND id=$3', [
+        next,
+        row.owner_id,
+        row.id,
+      ]);
+    }
+    return rows.length;
+  }
   if (table === 'evil_gateway_installations') {
     const rows = (
       await client.query<{
@@ -304,6 +323,7 @@ export async function rotateVaultKey(
       channel_session_keys: 0,
       vault_key_check: 0,
       evil_gateway_installations: 0,
+      evil_api_secrets: 0,
     },
     identityFiles: 0,
   };

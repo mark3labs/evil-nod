@@ -36,6 +36,7 @@ export function actionTitle(action: string) {
 const nodActions: Array<[string, string]> = [
   ['NOD_browser', 'Continue in Nod’s browser'],
   ['NOD_vault_allow', 'Use a saved sign-in'],
+  ['NOD_secret_request', 'Use an API secret'],
   ['NOD_limits_update', 'Change spending limits'],
   ['NOD_skill_add', 'Add a skill'],
   ['NOD_bug_report_send', 'Send a bug report to the Nod team'],

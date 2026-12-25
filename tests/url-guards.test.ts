@@ -15,6 +15,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import type { LookupOptions } from 'node:dns';
+import https from 'node:https';
+import { Readable } from 'node:stream';
+import { requestWithSecret } from '../src/providers/evil/secret-request.ts';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +43,110 @@ import {
 } from '../src/web/components/attachment-frame.tsx';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAgentBrowserComputer } from '../src/providers/agent-browser/index.ts';
+
+test('secret GET rejects unsafe destinations, paths and headers before sending credentials', async (t) => {
+  const get = t.mock.method(https, 'get', () => {
+    throw new Error('Unexpected request');
+  });
+  const secret = {
+    id: '1',
+    version: '1',
+    name: 'test',
+    origin: 'https://api.example',
+    header: 'X-Api-Key',
+    bearer: false,
+  };
+  const send = (changes: Partial<typeof secret>, path = '/', value = 'synthetic') =>
+    requestWithSecret({ ...secret, ...changes }, value, path, new AbortController().signal);
+  for (const origin of [
+    'http://api.example',
+    'https://127.1',
+    'https://[::1]',
+    'https://user@api.example',
+    'https://api.example/path',
+  ])
+    await assert.rejects(send({ origin }), /origin/);
+  for (const path of [
+    '//other.example',
+    'https://other.example',
+    '/\\host',
+    '/#fragment',
+    '/a/../b',
+    '/%2e./b',
+    '/%2fhost',
+    '/%255chost',
+    '/?a=%0d%0a',
+    '/bad path',
+  ])
+    await assert.rejects(send({}, path), /path/);
+  await assert.rejects(send({ header: 'Host' }), /header/);
+  await assert.rejects(send({ bearer: true }), /header/);
+  await assert.rejects(send({}, '/', 'bad\r\nHost: other.example'), /header/);
+  assert.equal(get.mock.callCount(), 0);
+});
+
+test('secret GET keeps the exact target, strips credential echoes and never follows redirects', async (t) => {
+  const secret = {
+    id: '1',
+    version: '1',
+    name: 'test',
+    origin: 'https://api.example',
+    header: 'Authorization',
+    bearer: true,
+  };
+  const value = 'fixture+/=token';
+  const path = '/v1/items?a=%2F&a=2';
+  const send = () => requestWithSecret(secret, value, path, new AbortController().signal);
+  let statusCode = 401;
+  let body = JSON.stringify({
+    reason: 'expired',
+    [value]: true,
+    nested: [
+      { [encodeURIComponent(value)]: true },
+      'Bearer ' + value,
+      encodeURIComponent(encodeURIComponent(value)),
+      Buffer.from(value).toString('base64'),
+      Buffer.from('Bearer ' + value).toString('base64url'),
+    ],
+  });
+  const get = t.mock.method(
+    https,
+    'get',
+    (url: URL, options: https.RequestOptions, respond: (stream: Readable) => void) => {
+      assert.equal(url.origin, secret.origin);
+      assert.equal(options.path, path);
+      assert.equal(options.agent, false);
+      assert.equal(typeof options.lookup, 'function');
+      assert.ok(options.headers && 'Authorization' in options.headers);
+      assert.equal(options.headers.Authorization, 'Bearer ' + value);
+      const stream = Object.assign(Readable.from([Buffer.from(body)]), {
+        statusCode,
+        headers: { 'content-type': 'application/problem+json', location: 'https://other.example' },
+      });
+      respond(stream);
+      return stream;
+    },
+  );
+  assert.deepEqual(await send(), {
+    status: 401,
+    data: { reason: 'expired', nested: [{}, ...Array(4).fill('[redacted]')] },
+  });
+  statusCode = 307;
+  await assert.rejects(send(), /307.*Redirect/);
+  assert.equal(get.mock.callCount(), 2);
+  statusCode = 200;
+  body = value;
+  await assert.rejects(
+    send(),
+    (error: Error) => error.message.includes('JSON') && !error.message.includes(value),
+  );
+  body = JSON.stringify('a'.repeat(300_000));
+  await assert.rejects(send(), /too large/);
+  get.mock.mockImplementation(() => {
+    throw new Error(value);
+  });
+  await assert.rejects(send(), (error: Error) => !error.message.includes(value) && !error.cause);
+});
 
 async function markup(element: ReturnType<typeof createElement>) {
   const { prelude } = await prerender(element);

@@ -260,6 +260,7 @@ const parallelTools = new Set([
   'react_to_message',
 ]);
 const orderedTools = new Set([
+  'secret_request',
   'apps',
   'files',
   'computer',
@@ -292,6 +293,7 @@ const handedOffTools = new Set([
 ]);
 const dollars = (value: number) => `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
 const delimitedTools = new Set([
+  'secret_request',
   'read_source',
   'proactive_issue',
   'apps',
@@ -1449,6 +1451,15 @@ export function createAgentRuntime(dependencies: {
       const shared = {
         context: {
           ...context,
+          ...(context.secretRequest
+            ? {
+                secretRequest: async (input: { id?: string; path?: string }) => {
+                  if (input.id) await ownerGate()(true);
+                  assertActive();
+                  return context.secretRequest!(input);
+                },
+              }
+            : {}),
           requestCredential: (input: Parameters<RuntimeContext['requestCredential']>[0]) =>
             context.requestCredential(input, ownerGate()),
           ...(context.requestPayment

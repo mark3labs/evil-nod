@@ -26,7 +26,7 @@ const memory = (name: string, args: Record<string, unknown> | undefined) =>
   (name === 'memory' || name === 'manage_personal_context') &&
   String(args?.action).startsWith('memory_');
 const privateCall = (name: string, args?: Record<string, unknown>) =>
-  name === 'codemode' || memory(name, args);
+  name === 'codemode' || name === 'secret_request' || memory(name, args);
 
 export interface ModelRequestFacts {
   requestPhase: 'prepare' | 'payload' | 'request' | 'response' | 'stream';

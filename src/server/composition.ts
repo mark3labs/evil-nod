@@ -1,4 +1,8 @@
 import { SlackAdapter, SlackSetupProvider } from '../providers/evil/slack.ts';
+import { requestWithSecret } from '../providers/evil/secret-request.ts';
+import type { SecretRequest } from '../ports/evil/secret-request.ts';
+import { createApiSecrets } from './evil/secrets.ts';
+import { secretAction, secretRequests } from './evil/secret-request.ts';
 import { registerConnectors } from './evil/connectors.ts';
 import { createGatewayManager } from './evil/gateway-manager.ts';
 import { createGatewayRuntime } from './evil/gateway-runtime.ts';
@@ -271,6 +275,7 @@ import { createPayments } from './payments.ts';
 import { cachedIcons, registerLinkOpened } from './link-previews.ts';
 import { appPages } from '../shared/app-links.ts';
 export interface ApplicationAdapters {
+  secretRequest?: SecretRequest;
   analytics?: ProductAnalytics;
   onboardingEmail?: OnboardingEmailDelivery;
   initialize?(): Promise<void>;
@@ -1779,6 +1784,13 @@ async function initializeApplication(
     icon,
     onOwnerUse: (entry, client) => vaultAccess.ownerUse(entry, client),
   });
+  const apiSecrets = await createApiSecrets(pool, ownerId, adapters.keyStore);
+  const requests = secretRequests(
+    pool,
+    ownerId,
+    apiSecrets,
+    adapters.secretRequest ?? requestWithSecret,
+  );
   const chatVerification = await createChatVerification(pool, {
     ownerId,
     present: communication.present,
@@ -1955,6 +1967,11 @@ async function initializeApplication(
           provenance.basis ?? { kind: 'approved' },
           actionTarget(action, args, provenance.details),
         );
+        return result;
+      }
+      if (action === secretAction) {
+        const result = await requests.execute(args, provenance);
+        await ledger.action(provenance.turnId, action, { kind: 'approved' }, String(args.origin));
         return result;
       }
       const turnLock = provenance.signal
@@ -2161,9 +2178,13 @@ async function initializeApplication(
     },
     async (action, args, expectedRevision, client) => {
       if (
-        ['NOD_browser', 'NOD_vault_allow', 'NOD_bug_report_send', 'NOD_workspace_command'].includes(
-          action,
-        ) ||
+        [
+          secretAction,
+          'NOD_browser',
+          'NOD_vault_allow',
+          'NOD_bug_report_send',
+          'NOD_workspace_command',
+        ].includes(action) ||
         isComputerAction(action) ||
         isChromeAction(action)
       )
@@ -3090,6 +3111,8 @@ async function initializeApplication(
           return baseManage(turn, action, args, input);
         };
       })(),
+      secretRequest: (turn, input, signal) =>
+        requests.propose(turn, input, signal, trust, approvals),
       requestPayment: async (turn, input, show, admit) => {
         await admit?.(true);
         const { image, ...result } = await payments.request(turn, input);
@@ -3676,6 +3699,7 @@ async function initializeApplication(
   });
   registerLinkOpened(app);
   vault.registerRoutes(app);
+  apiSecrets.registerRoutes(app);
   payments.registerRoutes(app);
   vaultAccess.registerRoutes(app);
   adapters.integrationBrowser?.registerRoutes(app);

@@ -31,7 +31,8 @@ import type { CardEntry } from '../src/ports/computer.ts';
 import { componentProcess } from './runtime-fixtures.ts';
 import { withFailureLog } from '../src/server/failure-log.ts';
 import { cancelTurnOperations } from '../src/server/turn-cancellation.ts';
-import { afterCommit } from '../src/server/transaction.ts';
+import { createApiSecrets } from '../src/server/evil/secrets.ts';
+import { afterCommit, transaction } from '../src/server/transaction.ts';
 
 async function seedTurns(pool: pg.Pool) {
   await pool.query(
@@ -3431,6 +3432,135 @@ test('parseVaultKey validates 32-byte base64 keys', async () => {
   assert.throws(() => parseVaultKey(randomBytes(16).toString('base64')));
 });
 
+const apiSettings = {
+  name: 'Reports',
+  origin: 'https://api.example.test',
+  header: 'Authorization',
+  bearer: true,
+};
+const apiPath = '/api/evil/secrets';
+
+test(
+  'API secrets fence owner, destination, version and request attempts',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async () => {
+    const f = await vaultFixture();
+    const { pool, app } = f;
+    try {
+      const key = randomBytes(32);
+      const value = randomUUID();
+      const secrets = await createApiSecrets(pool, 'local-development', key);
+      secrets.registerRoutes(app);
+      for (const invalid of [
+        { origin: 'http://api.example.test' },
+        { origin: 'https://localhost' },
+        { origin: 'https://api.example.test/path' },
+        { origin: 'https://user@api.example.test' },
+        { origin: 'https://api.example.test?query' },
+        { header: 'Cookie', bearer: false },
+        { header: 'X-Api-Key' },
+        { value: value + '\r\nInjected: true' },
+      ]) {
+        const response = await app.inject({
+          method: 'POST',
+          url: apiPath,
+          payload: { ...apiSettings, value, ...invalid },
+        });
+        assert.equal(response.statusCode, 400);
+        assert.ok(!response.body.includes(value));
+      }
+      const created = await app.inject({
+        method: 'POST',
+        url: apiPath,
+        payload: { ...apiSettings, value },
+      });
+      assert.deepEqual(created.json(), { ok: true });
+      const [secret] = await secrets.list();
+      const { id, version } = secret;
+      const url = apiPath + '/' + id;
+      assert.ok(
+        !JSON.stringify((await pool.query('SELECT * FROM evil_api_secrets')).rows).includes(value),
+      );
+      await assert.rejects(
+        createApiSecrets(pool, 'local-development', randomBytes(32)),
+        /Vault key/,
+      );
+      await pool.query('DELETE FROM vault_key_check');
+      await assert.rejects(
+        createApiSecrets(pool, 'local-development', randomBytes(32)),
+        /Vault key/,
+      );
+      const other = await createApiSecrets(pool, 'other', key);
+      assert.deepEqual(await other.list(), []);
+      await assert.rejects(
+        transaction((client) => other.claim(client, id, version), pool),
+        { statusCode: 409 },
+      );
+      const update = (changes: object) =>
+        app.inject({ method: 'PUT', url, payload: { ...apiSettings, version, ...changes } });
+      assert.equal((await update({ origin: 'https://elsewhere.example.test' })).statusCode, 400);
+      assert.equal((await update({ header: 'X-Auth-Token', bearer: false })).statusCode, 400);
+      const updates = await Promise.all([update({ name: 'New' }), update({ name: 'Renamed' })]);
+      assert.deepEqual(updates.map((r) => r.statusCode).sort(), [200, 409]);
+      await assert.rejects(
+        transaction((client) => secrets.claim(client, id, version), pool),
+        { statusCode: 409 },
+      );
+      assert.equal(
+        (await app.inject({ method: 'DELETE', url, payload: { version } })).statusCode,
+        409,
+      );
+      const [current] = await secrets.list();
+      const claim = (client: pg.PoolClient) => secrets.claim(client, id, current.version);
+      await assert.rejects(
+        transaction(async (client) => {
+          await claim(client);
+          throw new Error('stopped');
+        }, pool),
+        /stopped/,
+      );
+      assert.deepEqual(await transaction(claim, pool), { secret: current, value });
+      const reveal = (version: string) =>
+        app.inject({ method: 'POST', url: url + '/reveal', payload: { version } });
+      assert.equal((await reveal(version)).statusCode, 409);
+      const revealed = await reveal(current.version);
+      assert.equal(revealed.headers['cache-control'], 'no-store');
+      assert.deepEqual(revealed.json(), { value });
+      const inventory = await app.inject({ method: 'GET', url: apiPath });
+      assert.ok(!inventory.body.includes(value));
+      assert.equal(inventory.json().history.length, 4);
+      const replacement = randomUUID();
+      assert.equal(
+        (
+          await update({
+            version: current.version,
+            header: 'X-Api-Key',
+            bearer: false,
+            value: replacement,
+          })
+        ).statusCode,
+        200,
+      );
+      const [next] = await secrets.list();
+      assert.deepEqual((await reveal(next.version)).json(), { value: replacement });
+      await pool.query('UPDATE evil_api_secrets SET origin=$1 WHERE id=$2', [
+        'https://other.example.test',
+        id,
+      ]);
+      await assert.rejects(transaction((client) => secrets.claim(client, id, next.version), pool));
+      await pool.query('UPDATE evil_api_secrets SET origin=$1 WHERE id=$2', [next.origin, id]);
+      assert.equal(
+        (await app.inject({ method: 'DELETE', url, payload: { version: next.version } }))
+          .statusCode,
+        200,
+      );
+      assert.equal((await reveal(next.version)).statusCode, 409);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 test(
   'rotateVaultKey re-encrypts all vault tables and integration identity files atomically',
   { skip: !process.env.TEST_DATABASE_URL, timeout: 30_000 },
@@ -3577,7 +3707,26 @@ test(
         `INSERT INTO evil_gateway_installations(owner_id,provider,installation,revision,policy,ciphertext) VALUES ($1,$2,$3,$4,'{}',$5)`,
         [owner, binding[2], binding[3], randomUUID(), sealVaultValue(oldKey, binding, value)],
       );
+      const secrets = await createApiSecrets(pool, owner, oldKey);
+      const app = Fastify();
+      secrets.registerRoutes(app);
+      const apiValue = randomUUID();
+      await app.inject({
+        method: 'POST',
+        url: apiPath,
+        payload: { ...apiSettings, value: apiValue },
+      });
+      await app.close();
+      const [apiSecret] = await secrets.list();
       const summary = await rotateVaultKey(pool, { oldKey, newKey, dataRoot });
+      const afterRotation = await createApiSecrets(pool, owner, newKey);
+      assert.deepEqual(
+        await transaction(
+          (client) => afterRotation.claim(client, apiSecret.id, apiSecret.version),
+          pool,
+        ),
+        { secret: apiSecret, value: apiValue },
+      );
       const rotated = (
         await pool.query('SELECT ciphertext FROM evil_gateway_installations WHERE owner_id=$1', [
           owner,
@@ -3592,6 +3741,7 @@ test(
           vault_app_grants: 1,
           channel_settings: 1,
           evil_gateway_installations: 1,
+          evil_api_secrets: 1,
           channel_session_keys: 1,
           vault_key_check: 1,
         },

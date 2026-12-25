@@ -44,6 +44,7 @@ import { untrustedBlock } from '../shared/untrusted.ts';
 import { waitingNotices } from '../shared/waiting-notices.ts';
 import { withoutSchemaPatterns } from '../shared/json-schema.ts';
 import type { Turn } from './turn.ts';
+import { secretTools } from './evil/secret-request.ts';
 import type { FlightOption, FlightSearch } from '../ports/flights.ts';
 import { createPageDiffer } from './browser-diff.ts';
 import { runBrowserScript } from './browser-run.ts';
@@ -1567,6 +1568,7 @@ export function nodTools(
   };
   const task = context.proactivity ? observerTask : toolDefinitions.task;
   return [
+    ...secretTools(turn),
     ...(context.proactivity
       ? [
           bind(toolDefinitions.read_source, async (p) =>
