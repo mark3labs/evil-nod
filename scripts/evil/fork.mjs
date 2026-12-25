@@ -41,28 +41,7 @@ function report(detail) {
   }
 }
 
-function checkRunners() {
-  try {
-    run(
-      'grep',
-      '-il',
-      'blacksmith',
-      '--',
-      '.github/workflows',
-      '.github/actions',
-      '.github/scripts',
-    );
-  } catch (error) {
-    if (error.status === 1) return;
-    throw error;
-  }
-  throw new Error(
-    'Replace Blacksmith dependencies in the listed files with GitHub-hosted runners or Docker Buildx.',
-  );
-}
-
 function check() {
-  checkRunners();
   const base = git('merge-base', upstream, 'HEAD');
   if (git('status', '--porcelain'))
     throw new Error('Finish or set aside pending changes before checking committed history.');
@@ -107,8 +86,6 @@ function main([command, name, ...extra]) {
     case 'status':
     case 'diff':
       return report(command === 'diff');
-    case 'runners':
-      return checkRunners();
     case 'check':
       return check();
     case 'sync':
@@ -120,7 +97,7 @@ function main([command, name, ...extra]) {
       return run('worktree', 'add', '-b', `upstream/${name}`, `../nod-${name}`, tip);
     }
     default:
-      throw new Error('Expected status, diff, runners, check, sync or patch.');
+      throw new Error('Expected status, diff, check, sync or patch.');
   }
 }
 

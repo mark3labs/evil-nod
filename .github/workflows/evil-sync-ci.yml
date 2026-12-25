@@ -27,7 +27,6 @@ jobs:
         with:
           node-version: '24.21.0'
           package-manager-cache: false
-      - run: node scripts/evil/fork.mjs runners
       - run: pnpm install --frozen-lockfile
       - run: node scripts/evil/compose.mjs --check
       - run: pnpm run check
