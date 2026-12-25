@@ -4,6 +4,7 @@ import { ChevronRight, CreditCard, Globe, Import, Plus, Vault as VaultIcon } fro
 import type { VaultListEntry } from '../../shared/contracts';
 import { usePageData } from '../hooks/use-page-data';
 import { VaultDetails } from '../components/vault-details';
+import { ApiSecrets } from '../evil/secrets';
 import { VaultSiteAccess } from '../components/vault-site';
 import { VaultEntryIcon, VaultSurface } from '../components/vault-surface';
 import { formatCardExpiry, VaultItemForm } from '../components/vault-item-form';
@@ -244,6 +245,7 @@ export function Vault({ hidden = false }: { hidden?: boolean }) {
       {!pageMode && (
         <header className="page-heading secondary-heading">
           <div className="secondary-heading-actions">
+            {!hidden && <ApiSecrets />}
             <ActionMenu
               label="Add to Vault"
               open={menu}

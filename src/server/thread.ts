@@ -427,6 +427,11 @@ export interface ThreadDependencies {
   runTurn: (context: RuntimeContext) => Promise<RuntimeResult>;
   speech: Pick<SpeechService, 'synthesize'> & Partial<Pick<SpeechService, 'configured'>>;
   audioReplies?: () => Promise<SpeechReplyMode>;
+  secretRequest?: (
+    turn: TurnRef,
+    input: { id?: string; path?: string },
+    signal: AbortSignal,
+  ) => Promise<unknown>;
   requestCredential: (
     turn: TurnRef,
     input: Parameters<RuntimeContext['requestCredential']>[0],
@@ -3486,6 +3491,13 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
         fenced((action, service, proposal, newAccount, query, connectionId) =>
           connections(action, service, ref, proposal, newAccount, query, connectionId),
         ),
+      ...(dependencies.secretRequest && turn.channel === 'web' && !turn.background
+        ? {
+            secretRequest: fenced((input: { id?: string; path?: string }) =>
+              dependencies.secretRequest!(ref, input, signal),
+            ),
+          }
+        : {}),
       requestCredential: fenced((input, admit) =>
         dependencies.requestCredential(ref, input, admit),
       ),

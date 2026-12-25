@@ -13,6 +13,18 @@ Select **Add** to import passwords or add a login or a card. Once Vault has item
 
 If you stop the task while Nod enters a saved login or card, Nod stops the private entry too. **Stopped before entry** means that no values were entered in that step. An interrupted private operation may have reached the website. Nod does not repeat it. Check the result on the website before you start a new attempt.
 
+## API secrets in Evil Nod
+
+Open **Settings > Vault > API secrets** and select **Add API secret**. Give the key or token a name you can use in chat. Enter the service's public HTTPS address, such as `https://api.example.com`, without a path. Only port 443 is supported.
+
+For a bearer token, keep **Authorization** and **Add the Bearer prefix** selected. Paste just the token into **Secret value**, not into chat. For an API key, enter the header your service requires, such as `X-API-Key`. Custom headers must start with `X-` and end in `-Key` or `-Token`.
+
+In a private Nod chat, try “Use Reports to get my weekly totals from /reports/weekly.” Check the secret name, address, path and query before approving. Nod asks for each GET, even if you allow other app actions automatically. Changing or deleting the secret invalidates pending requests. Scheduled runs, shared chats and background work can't use it.
+
+The server adds the header and won't follow redirects. The model sees the secret's name and service, and receives the JSON response (up to 256 KiB). Nod filters common echoes of the credential, but a service can return sensitive data in other forms. Use only services you trust and give tokens the fewest permissions needed. Even a GET can change data on some services.
+
+Open the secret to edit, reveal, copy or delete it. **API secrets** shows recent changes, reveals and request attempts. Deleting a secret here doesn't revoke it at the service.
+
 ## Add a login
 
 <Steps>

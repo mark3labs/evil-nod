@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { parse as parseDomain } from 'tldts';
+import { apiSecretBinding } from './evil/secret-binding.ts';
 import { openVaultValue, sealVaultValue } from './vault-crypto.ts';
 import { authenticatorCode } from './authenticator.ts';
 import { authenticatorKey } from '../shared/authenticator-key.ts';
@@ -152,6 +153,7 @@ export async function sealedDataExists(pool: Pick<Pool, 'query'>) {
           'vault_app_grants',
           'channel_settings',
           'channel_session_keys',
+          'evil_api_secrets',
         ],
       ],
     )
@@ -170,7 +172,7 @@ export async function sealedDataExists(pool: Pick<Pool, 'query'>) {
 
 const keyCheck = { id: 'key-check', owner_id: owner, origin: 'nod:vault' };
 
-async function verifyKey(pool: Pool, key: Buffer) {
+export async function verifyVaultKey(pool: Pool, key: Buffer) {
   await cancellationTransaction(async (client) => {
     await lockSetup(client, `nod-vault-key:${owner}`);
     await client.query(
@@ -200,6 +202,7 @@ async function verifyKey(pool: Pool, key: Buffer) {
               'vault_app_grants',
               'channel_settings',
               'channel_session_keys',
+              'evil_api_secrets',
             ],
           ],
         )
@@ -213,15 +216,17 @@ async function verifyKey(pool: Pool, key: Buffer) {
         ).rows;
         for (const entry of entries) {
           const associated =
-            name === 'vault_cards'
-              ? ['nod-vault-card-v1', entry.owner_id!, entry.id!]
-              : name === 'vault_app_grants'
-                ? ['nod-app-grant-v1', entry.owner_id!, entry.id!]
-                : name === 'channel_settings'
-                  ? ['nod-channel-settings-v1', entry.owner_id!, entry.provider!]
-                  : name === 'channel_session_keys'
-                    ? ['nod', 'channel-session', entry.owner_id!, 'whatsapp', entry.slot!]
-                    : ['nod-vault-v1', entry.owner_id!, entry.origin!, entry.id!];
+            name === 'evil_api_secrets'
+              ? apiSecretBinding(entry.owner_id, entry)
+              : name === 'vault_cards'
+                ? ['nod-vault-card-v1', entry.owner_id!, entry.id!]
+                : name === 'vault_app_grants'
+                  ? ['nod-app-grant-v1', entry.owner_id!, entry.id!]
+                  : name === 'channel_settings'
+                    ? ['nod-channel-settings-v1', entry.owner_id!, entry.provider!]
+                    : name === 'channel_session_keys'
+                      ? ['nod', 'channel-session', entry.owner_id!, 'whatsapp', entry.slot!]
+                      : ['nod-vault-v1', entry.owner_id!, entry.origin!, entry.id!];
           try {
             openVaultValue(key, associated, entry.ciphertext!);
             verified = true;
@@ -245,7 +250,7 @@ export function checkedKeyStore(pool: Pool, keyStore: CredentialKeyStore): Crede
       (checked ??= keyStore
         .getKey()
         .then(async (key) => {
-          await verifyKey(pool, key);
+          await verifyVaultKey(pool, key);
           return key;
         })
         .catch((error: unknown) => {
