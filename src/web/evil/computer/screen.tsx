@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiResponse, errorMessage } from '../../lib/api';
-import { Globe, ShieldCheck } from '../../ui/icons';
+import { GlobeIcon, ShieldCheckIcon } from '../../ui/icons';
 import { browserErrorMessage } from '../../../shared/browser-errors';
 
 type Frame = { image: string; at: number };
@@ -105,7 +105,7 @@ export function Screen({
         </>
       ) : (
         <>
-          {paused?.includes('Protected') ? <ShieldCheck size={26} /> : <Globe size={26} />}
+          {paused?.includes('Protected') ? <ShieldCheckIcon size="lg" /> : <GlobeIcon size="lg" />}
           <p>{paused ?? notice}</p>
         </>
       )}

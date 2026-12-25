@@ -14,35 +14,35 @@ import { desktopSettingsAvailable } from '../../lib/desktop';
 import { navigate } from '../../lib/navigation';
 import { pageDataCache } from '../../lib/page-data-cache';
 import {
-  ArrowUpRight,
-  Blocks,
-  ChevronRight,
-  Clock,
-  Code,
-  ExternalLink,
-  FileText,
-  Folder,
-  Globe,
-  LayoutGrid,
-  List,
-  Maximize2,
-  RotateCcw,
-  ShieldCheck,
-  Workflow,
-  X,
+  ArrowUpRightIcon,
+  SquaresFourIcon,
+  CaretRightIcon,
+  ClockIcon,
+  CodeIcon,
+  ArrowSquareOutIcon,
+  FileTextIcon,
+  FolderIcon,
+  GlobeIcon,
+  GridFourIcon,
+  ListBulletsIcon,
+  ArrowsOutSimpleIcon,
+  ArrowCounterClockwiseIcon,
+  ShieldCheckIcon,
+  ArrowsSplitIcon,
+  XIcon,
 } from '../../ui/icons';
 import { Screen } from './screen';
 import { Windows, type Tool } from './windows';
 import './view.css';
 
 const kinds = {
-  browser: ['Browser', Globe],
-  terminal: ['Command', Code],
-  files: ['Files', Folder],
-  app: ['Connected app', Blocks],
-  task: ['Work', Clock],
-  approval: ['Approval', ShieldCheck],
-  tool: ['Tool', Workflow],
+  browser: ['Browser', GlobeIcon],
+  terminal: ['Command', CodeIcon],
+  files: ['Files', FolderIcon],
+  app: ['Connected app', SquaresFourIcon],
+  task: ['Work', ClockIcon],
+  approval: ['Approval', ShieldCheckIcon],
+  tool: ['Tool', ArrowsSplitIcon],
 } as const;
 const targets: Record<ComputerEvent['kind'], Tool> = {
   browser: 'Browser',
@@ -106,7 +106,7 @@ function Timeline({
           const [label, Icon] = kinds[kind];
           return (
             <div key={`${at}-${i}`} className="ec-line">
-              <Icon size={16} />
+              <Icon size="nav" />
               <span>
                 {label} · {status}
                 {durationMs !== undefined && ` · ${duration(durationMs)}`}
@@ -128,7 +128,7 @@ function Files({ entries, preview = false }: { entries: ArtifactEntry[]; preview
       <div className="ec-row">
         <span>Shared across tasks</span>
         <button onClick={() => navigate('/artifacts')}>
-          Artifacts <ArrowUpRight size={14} />
+          Artifacts <ArrowUpRightIcon size="sm" />
         </button>
       </div>
       {!entries.length && <p>No shared files yet.</p>}
@@ -139,7 +139,7 @@ function Files({ entries, preview = false }: { entries: ArtifactEntry[]; preview
             drawer.open(entry.artifact.id, { element: e.currentTarget, keyboard: e.detail === 0 })
           }
         >
-          <FileText size={17} />
+          <FileTextIcon size="nav" />
           <span>{entry.artifact.name}</span>
           <time title={formatDateTime(entry.createdAt)}>{formatTime(entry.createdAt)}</time>
         </button>
@@ -359,7 +359,7 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
                 <section key={tool}>
                   <button className="ec-label" onClick={() => select(tool)}>
                     {tool}
-                    <ChevronRight size={14} />
+                    <CaretRightIcon size="sm" />
                   </button>
                   {tool === 'Browser'
                     ? browser
@@ -430,9 +430,9 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
           data-working={running && connected}
           onClick={() => select('Activity')}
         >
-          <Clock size={15} />
+          <ClockIcon size="nav" />
           <span aria-live="polite">{connected ? operation : `Disconnected · ${status}`}</span>
-          <ChevronRight size={14} />
+          <CaretRightIcon size="sm" />
         </button>
         <div className="ec-controls">
           <button title="Follow Nod" aria-pressed={follow} onClick={() => setFollow(!follow)}>
@@ -445,7 +445,7 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
                 aria-pressed={focus}
                 onClick={() => setFocus(!focus)}
               >
-                {focus ? <LayoutGrid size={17} /> : <List size={17} />}
+                {focus ? <GridFourIcon size="nav" /> : <ListBulletsIcon size="nav" />}
               </button>
               <button
                 title="Reset layout"
@@ -454,7 +454,7 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
                   select('Overview');
                 }}
               >
-                <RotateCcw size={16} />
+                <ArrowCounterClockwiseIcon size="nav" />
               </button>
             </>
           )}
@@ -465,17 +465,17 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
               target="_blank"
               title="Pop out Computer"
             >
-              <ExternalLink size={16} />
+              <ArrowSquareOutIcon size="nav" />
             </a>
           )}
           <button
             title={expanded ? 'Exit full screen' : 'Expand Computer'}
             onClick={() => (onExpand ? onExpand() : setExpanded(!expanded))}
           >
-            <Maximize2 size={16} />
+            <ArrowsOutSimpleIcon size="nav" />
           </button>
           <button title="Back to chat" onClick={onClose}>
-            <X size={18} />
+            <XIcon size="md" />
           </button>
         </div>
       </header>
@@ -488,7 +488,8 @@ function Desktop({ state, connected, taskId, compact, onClose, onExpand }: Props
             if (message) focusMessage(message, botId);
           }}
         >
-          {handoff ? 'Open browser handoff in chat' : 'Continue in chat'} <ArrowUpRight size={14} />
+          {handoff ? 'Open browser handoff in chat' : 'Continue in chat'}{' '}
+          <ArrowUpRightIcon size="sm" />
         </button>
       )}
       <Windows

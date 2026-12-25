@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Task } from '../../../shared/contracts';
-import { Monitor } from '../../ui/common-icons';
+import { MonitorIcon } from '../../ui/common-icons';
 import { Button } from '../../ui/ui';
 
 export function WatchLive({ task, since, botId }: { task?: Task; since?: string; botId?: string }) {
@@ -26,7 +26,7 @@ export function WatchLive({ task, since, botId }: { task?: Task; since?: string;
         )
       }
     >
-      <Monitor size={15} aria-hidden="true" /> Watch live
+      <MonitorIcon size="nav" aria-hidden="true" /> Watch live
       {minutes >= 0 && <span>{minutes ? `${minutes}m` : '<1m'}</span>}
     </Button>
   );

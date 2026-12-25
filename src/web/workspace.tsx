@@ -1,7 +1,7 @@
 import { useComputer } from './evil/computer/integration';
 import { plainText } from '../shared/plain-text';
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft } from './ui/common-icons';
+import { ArrowLeftIcon } from './ui/common-icons';
 import { ChatTop, BotNav, PanelProvider, NewBotDialog, Toasts, newBot } from './components/bots';
 import {
   ChatBots,
@@ -425,7 +425,7 @@ export default function WorkspaceView({
                     <div className="empty-state">
                       <h1>This page isn’t here.</h1>
                       <Button variant="outline" onClick={() => navigate('/')}>
-                        <ArrowLeft size={16} />
+                        <ArrowLeftIcon />
                         Back to chat
                       </Button>
                     </div>

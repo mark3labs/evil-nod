@@ -5,7 +5,7 @@ import { taskHeadline, taskLabels } from '../../shared/task-status';
 import { Participants } from './participants';
 import { api, errorMessage } from '../lib/api';
 import { Button } from '../ui/ui';
-import { CornerUpLeft, ChevronRight } from '../ui/common-icons';
+import { ArrowBendUpLeftIcon, CaretRightIcon } from '../ui/common-icons';
 import { CommunicationCard } from './communication-card';
 import './collaboration.css';
 
@@ -135,12 +135,12 @@ function communicationCard(data: ThreadData, messageId: string, reply?: () => vo
         )}
         <span className="evil-thread-link">
           {event.taskId ? 'Task' : 'Message'} · View thread ({count}){' '}
-          <ChevronRight size={14} aria-hidden="true" />
+          <CaretRightIcon size="sm" aria-hidden="true" />
         </span>
       </button>
       {reply && (
         <Button variant="ghost" size="sm" onClick={reply}>
-          <CornerUpLeft size={14} aria-hidden="true" /> Reply
+          <ArrowBendUpLeftIcon size="sm" aria-hidden="true" /> Reply
         </Button>
       )}
     </article>

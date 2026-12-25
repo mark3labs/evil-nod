@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PermissionSettings } from '../../shared/evil/permissions';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { guardNavigation, navigate } from '../lib/navigation';
-import { Blocks, CalendarClock, ShieldCheck } from '../ui/common-icons';
+import { SquaresFourIcon, CalendarDotsIcon, ShieldCheckIcon } from '../ui/common-icons';
 import {
   Button,
   Dialog,
@@ -14,7 +14,7 @@ import {
 } from '../ui/ui';
 import { SettingRow } from '../ui/setting-row';
 import './permissions.css';
-import { RefreshCw } from '../ui/icons';
+import { ArrowsClockwiseIcon } from '../ui/icons';
 import { EvilIcon } from './icon';
 import { Connectors } from './connectors';
 import { Apps, Defaults, History } from './panels';
@@ -26,10 +26,10 @@ import '../components/account-region.css';
 const endpoint = '/api/evil/permissions';
 const icons = {
   General: EvilIcon,
-  Apps: Blocks,
-  History: CalendarClock,
-  Permissions: ShieldCheck,
-  Connectors: Blocks,
+  Apps: SquaresFourIcon,
+  History: CalendarDotsIcon,
+  Permissions: ShieldCheckIcon,
+  Connectors: SquaresFourIcon,
 };
 
 function failure(reason: unknown) {
@@ -258,7 +258,7 @@ export default function EvilSettings({
                         disabled={saving || !!refreshing}
                         onClick={() => void refresh()}
                       >
-                        <RefreshCw size={14} aria-hidden="true" />
+                        <ArrowsClockwiseIcon size="sm" aria-hidden="true" />
                         {refreshing === true
                           ? 'Refreshing…'
                           : section === 'History'

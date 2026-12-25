@@ -1,24 +1,24 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
-  Clock,
-  Code,
-  Folder,
-  Globe,
-  LayoutGrid,
-  Maximize2,
-  Minimize2,
-  Minus,
-  X,
+  ClockIcon,
+  CodeIcon,
+  FolderIcon,
+  GlobeIcon,
+  GridFourIcon,
+  ArrowsOutSimpleIcon,
+  ArrowsInSimpleIcon,
+  MinusIcon,
+  XIcon,
 } from '../../ui/icons';
 import './windows.css';
 
 export type Tool = 'Overview' | 'Browser' | 'Terminal' | 'Files' | 'Activity';
 const icons = {
-  Overview: LayoutGrid,
-  Browser: Globe,
-  Terminal: Code,
-  Files: Folder,
-  Activity: Clock,
+  Overview: GridFourIcon,
+  Browser: GlobeIcon,
+  Terminal: CodeIcon,
+  Files: FolderIcon,
+  Activity: ClockIcon,
 };
 const tools = Object.keys(icons) as Tool[];
 const storageKey = 'evil.computer.layout.v1';
@@ -210,7 +210,7 @@ export function Windows({
           const moving = drag?.tool === tool;
           const current = tool === active;
           const full = placement.snap === 'full';
-          const Zoom = full ? Minimize2 : Maximize2;
+          const Zoom = full ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon;
           const zoom = () =>
             save({ ...layout, [tool]: { ...placement, snap: full ? undefined : 'full' } });
           function begin(event: React.PointerEvent<HTMLElement>, edge = '') {
@@ -302,7 +302,7 @@ export function Windows({
                 <div className="evil-wm-bar">
                   {single ? (
                     <span className="evil-wm-title">
-                      <Icon size={16} />
+                      <Icon size="nav" />
                       {tool}
                     </span>
                   ) : (
@@ -318,7 +318,7 @@ export function Windows({
                           if (event.detail === 0) zoom();
                         }}
                       >
-                        <Icon size={16} />
+                        <Icon size="nav" />
                         {tool}
                       </button>
                       <button
@@ -326,21 +326,21 @@ export function Windows({
                         title={`Minimize ${tool}`}
                         onClick={() => hide(tool, true)}
                       >
-                        <Minus size={15} />
+                        <MinusIcon size="nav" />
                       </button>
                       <button
                         type="button"
                         title={`${full ? 'Restore' : 'Maximize'} ${tool}`}
                         onClick={zoom}
                       >
-                        <Zoom size={14} />
+                        <Zoom size="sm" />
                       </button>
                       <button
                         type="button"
                         title={`Close ${tool}`}
                         onClick={() => hide(tool, false)}
                       >
-                        <X size={16} />
+                        <XIcon size="nav" />
                       </button>
                     </>
                   )}
@@ -375,7 +375,7 @@ export function Windows({
               data-open={visible.includes(tool) || stack.includes(tool) || minimized.includes(tool)}
               onClick={() => open(tool)}
             >
-              <Icon size={20} />
+              <Icon size="md" />
               {tool}
             </button>
           );

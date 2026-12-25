@@ -21,14 +21,14 @@ import { defaultNodClayAvatar, parseClayAvatar, pickBotClayAvatar } from '../../
 import { botActivity, botPath, botsChanged, toast, type Bot } from '../lib/bots';
 import { clayRoles } from '../lib/clay-avatar';
 import {
-  Blocks,
-  FileText,
-  LoaderCircle,
-  Monitor,
-  Plus,
-  Send,
-  Settings,
-  X,
+  SquaresFourIcon,
+  FileTextIcon,
+  CircleNotchIcon,
+  MonitorIcon,
+  PlusIcon,
+  PaperPlaneTiltIcon,
+  GearIcon,
+  XIcon,
   type IconComponent,
 } from '../ui/common-icons';
 import { Tooltip } from '../ui/tooltip';
@@ -265,10 +265,10 @@ function BotScroll({ children }: { children: ReactNode }) {
 }
 
 const sidebarIcons: Partial<Record<(typeof sidebarItems)[number]['path'], IconComponent>> = {
-  '/evil/computer': Monitor,
-  '/apps': Blocks,
-  '/channels': Send,
-  '/artifacts': FileText,
+  '/evil/computer': MonitorIcon,
+  '/apps': SquaresFourIcon,
+  '/channels': PaperPlaneTiltIcon,
+  '/artifacts': FileTextIcon,
 };
 const sidebarFootItems = sidebarItems.flatMap((item) => {
   const icon = sidebarIcons[item.path];
@@ -364,7 +364,7 @@ export function BotNav({
     <nav className="bot-nav" aria-label="Chats">
       <div className="bot-top">
         <Button variant="ghost" size="icon" aria-label="New nod" onClick={() => newBot('sidebar')}>
-          <Plus size={16} aria-hidden="true" />
+          <PlusIcon aria-hidden="true" />
         </Button>
       </div>
       <Tooltip
@@ -490,7 +490,7 @@ export function BotNav({
             aria-current={path === item.path ? 'page' : undefined}
             onClick={link(item.path)}
           >
-            <item.icon size={16} aria-hidden="true" />
+            <item.icon size="nav" aria-hidden="true" />
             <span>{item.label}</span>
           </a>
         ))}
@@ -499,7 +499,7 @@ export function BotNav({
           className="bot-foot-item"
           onClick={(event) => onSettings(event.currentTarget)}
         >
-          <Settings size={16} aria-hidden="true" />
+          <GearIcon size="nav" aria-hidden="true" />
           <span>Settings</span>
         </button>
         <a className="bot-foot-item" href="/evil-settings" onClick={link('/evil-settings')}>
@@ -574,7 +574,7 @@ export function ChatTop({
                 </>
               ) : (
                 <>
-                  <LoaderCircle size={12} className="spin" aria-hidden="true" />
+                  <CircleNotchIcon size="xs" className="spin" aria-hidden="true" />
                   {panel.running} running
                 </>
               )}
@@ -858,7 +858,7 @@ function BotPanel({
         </Button>
       )}
       <Button variant="ghost" size="icon" aria-label="Close settings" onClick={onClose}>
-        <X size={16} aria-hidden="true" />
+        <XIcon aria-hidden="true" />
       </Button>
     </>
   );
