@@ -31,6 +31,7 @@ import {
   type Computer,
   type CredentialInput,
 } from '../src/ports/computer.ts';
+import { untrustedBlock } from '../src/shared/untrusted.ts';
 import { authenticatorKey } from '../src/shared/authenticator-key.ts';
 import { authenticatorCode } from '../src/server/authenticator.ts';
 import { transaction } from '../src/server/transaction.ts';
@@ -7037,21 +7038,24 @@ export const approvalCases = inParts(
             await waitFor(turnId, 'succeeded|failed');
             assert.deepEqual(await approvalsFor(turnId), []);
             await request('DELETE', `/api/schedules/${schedule.id}`);
-            return JSON.stringify(results.get(turnId));
+            return results.get(turnId)?.content;
           };
-          const hidden = await scheduled({});
-          assert.ok(
-            !hidden.includes(id) && !hidden.includes(origin) && !hidden.includes('Reports'),
-          );
+          const listing = (items: unknown[]) => [
+            {
+              type: 'text',
+              text: untrustedBlock(
+                'secret_request',
+                untrustedBlock('API secret result', JSON.stringify(items)),
+              ),
+            },
+          ];
+          assert.deepEqual(await scheduled({}), listing([]));
           await scheduled();
           assert.deepEqual(secretCalls, []);
           settings.contexts.schedule = true;
           const expanded = await request('PUT', url, { revision: grant.json().revision, settings });
           assert.equal(expanded.statusCode, 200);
-          const visible = await scheduled({});
-          assert.ok(
-            visible.includes(id) && visible.includes(origin) && !visible.includes(syntheticValue),
-          );
+          assert.deepEqual(await scheduled({}), listing([{ id, name: 'Reports', origin }]));
           await scheduled();
           assert.deepEqual(secretCalls.splice(0), [`PATCH ${origin}/scheduled undefined`]);
           const target = '/reports?q=<b>urgent</b>**test**[link](url)``';
