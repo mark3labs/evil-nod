@@ -18387,6 +18387,81 @@ test(
   },
 );
 
+test('private Slack DMs use the selected bot and private context without granting write authority', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-private-dm-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { respondPrivate } = await import('../src/server/evil/private-dm.ts');
+  const runtime = createAgentRuntime({
+    agent: {
+      open: async (input) => {
+        assert.equal(input.ephemeral, true);
+        assert.equal(input.restricted, true);
+        assert.match(input.ownerContext!, /synthetic-memory/);
+        assert.ok(
+          !input.tools.some((tool) =>
+            ['delegate', 'pay', 'sign_in', 'browser', 'task'].includes(tool.name),
+          ),
+        );
+        return {
+          resumed: false,
+          abort() {},
+          dispose() {},
+          prompt: async (text) => {
+            assert.match(text, /synthetic-job/);
+            assert.match(text, /synthetic-history/);
+            assert.match(text, /synthetic-dm/);
+            input.onEvent({ type: 'message_start' });
+            input.onEvent({ type: 'text_delta', text: 'Summary' });
+            input.onEvent({ type: 'final', text: 'Summary' });
+            input.onEvent({ type: 'message_end', status: 'succeeded' });
+          },
+        };
+      },
+      dispose() {},
+    },
+    workspace: fakeWorkspace(),
+    computer: fakeComputer(),
+  });
+  t.after(() => runtime.dispose());
+  const { sessionId, turnId, signal, threadId } = context(directory);
+  const result = await respondPrivate(
+    { sessionId, turnId, signal, text: 'synthetic-dm', transcript: [] },
+    async () => {},
+    {
+      async runTurn(ctx) {
+        assert.equal(ctx.promptFrom, undefined);
+        await assert.rejects(ctx.manage('schedule_create', {}));
+        await assert.rejects(ctx.integration('POST_MESSAGE', {}));
+        await ctx.manage('schedule_list', { botId: 'other' });
+        return runtime.runTurn(ctx);
+      },
+      async manage(_, action, args) {
+        assert.equal(action, 'schedule_list');
+        assert.deepEqual(args, {});
+        return [];
+      },
+      async integration(_, action, args, options) {
+        await options.admit!(false, false);
+        assert.fail();
+      },
+    },
+    { threadId, turnId, chat: 'bot-fixture' },
+    {
+      memory: 'synthetic-memory',
+      bot: {
+        id: 'bot-fixture',
+        name: 'Helper',
+        uid: 1,
+        job: 'synthetic-job',
+        instructions: 'synthetic-role',
+      },
+    },
+    [{ role: 'assistant', text: 'synthetic-history' }],
+    directory,
+  );
+  assert.equal(result, 'Summary');
+});
+
 test('shared conversation isolates private context and refuses every capability', async () => {
   let recover = true;
   const marker = 'synthetic-private-7f8b';
@@ -18493,34 +18568,36 @@ test('Pi no-tools mode suppresses even supplied tools and compact tool search', 
     },
   });
   t.after(() => agent.dispose());
-  const session = await agent.open({
-    ...fakeExecution(randomUUID()),
-    noTools: true,
-    ephemeral: true,
-    systemPrompt: 'Synthetic public conversation',
-    workspace: {
-      path: directory,
-      instructions: '',
-      exec: async () => {
-        throw new Error('no workspace');
-      },
-    },
-    runTool: async () => {
-      throw new Error('no tools');
-    },
-    tools: [
-      {
-        name: 'private_fixture',
-        description: 'private',
-        parameters: { type: 'object' },
-        execute: async () => {
-          throw new Error('no');
+  const open = (search: boolean) =>
+    agent.open({
+      ...fakeExecution(randomUUID()),
+      ...(search ? { channelSearch: true } : { noTools: true }),
+      ephemeral: true,
+      systemPrompt: 'Synthetic public conversation',
+      workspace: {
+        path: directory,
+        instructions: '',
+        exec: async () => {
+          throw new Error('no workspace');
         },
       },
-    ],
-    shouldStop: () => false,
-    onEvent: () => {},
-  });
+      runTool: async () => {
+        throw new Error('no tools');
+      },
+      tools: [
+        {
+          name: 'private_fixture',
+          description: 'private',
+          parameters: { type: 'object' },
+          execute: async () => {
+            throw new Error('no');
+          },
+        },
+      ],
+      shouldStop: () => false,
+      onEvent: () => {},
+    });
+  const session = await open(false);
   assert.ok(captured);
   assert.equal(captured.noTools, 'builtin');
   assert.deepEqual(captured.tools, []);
@@ -18532,4 +18609,13 @@ test('Pi no-tools mode suppresses even supplied tools and compact tool search', 
     [],
   );
   await session.dispose();
+  const search = await open(true);
+  assert.deepEqual(captured.customTools, []);
+  assert.deepEqual(
+    captured
+      .resourceLoader!.getExtensions()
+      .extensions.flatMap((extension) => [...extension.tools.keys()]),
+    ['web_search'],
+  );
+  await search.dispose();
 });

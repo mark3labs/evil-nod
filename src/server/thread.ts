@@ -1,3 +1,5 @@
+import type { PrivateDm } from './evil/gateway.ts';
+import { respondPrivate } from './evil/private-dm.ts';
 import { GatewayError } from './evil/gateway-error.ts';
 import { untrustedBlock } from '../shared/untrusted.ts';
 import { resolveMentions } from '../shared/bot-mentions.ts';
@@ -326,6 +328,7 @@ export interface ThreadDependencies {
     },
     signal: AbortSignal,
     current: <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>,
+    privateDm?: PrivateDm,
   ) => Promise<boolean | 'deferred'>;
   proactivity?: (turn: TurnRef, signal: AbortSignal) => Promise<RuntimeContext['proactivity']>;
   analytics?: CaptureAnalytics;
@@ -2503,11 +2506,19 @@ async function loadTurnContext(turn: any, dependencies: ThreadDependencies) {
        WHERE m.owner_id=$1 AND m.thread_id=$2 AND m.hidden_at IS NULL AND m.id IS DISTINCT FROM $3::uuid
        AND m.approval_answer IS NULL AND NOT (m.role='user' AND ${withdrawnSql('m')})
        AND NOT (m.role='user' AND u.status='queued')
-       AND ($6::uuid<>$2::uuid OR m.created_at>COALESCE(th.chat_restarted_at,'-infinity'))
+       AND (($6::uuid<>$2::uuid AND NOT $7::boolean) OR m.created_at>COALESCE(th.chat_restarted_at,'-infinity'))
        AND (NOT $5::boolean OR ${backgroundVisibilitySql('$6')})
        AND m.bot_id IS NOT DISTINCT FROM (SELECT cur.bot_id FROM turns cur WHERE cur.id=$4 AND cur.owner_id=$1)
        ORDER BY m.created_at DESC,m.id DESC LIMIT 30) m ORDER BY created_at,id`,
-      [ownerId, threadId, sourceMessageId, turn.id, Boolean(turn.background), turn.session_id],
+      [
+        ownerId,
+        threadId,
+        sourceMessageId,
+        turn.id,
+        Boolean(turn.background),
+        turn.session_id,
+        turn.channel === 'evil_gateway' && !turn.bot_id,
+      ],
     ),
     pool.query<{ status: string; error: string | null; withdrawn: boolean }>(
       `SELECT status,error,withdrawn FROM turns WHERE owner_id=$1 AND session_id=$2 AND id<>$3 AND started_at IS NOT NULL
@@ -3084,6 +3095,20 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
           },
           signal,
           current,
+          async (request, check) => {
+            const loaded = await loadTurnContext(turn, dependencies);
+            return respondPrivate(
+              request,
+              check,
+              dependencies,
+              ref,
+              loaded.context,
+              loaded.history.map((row) =>
+                row.peer ? { ...row, text: untrustedBlock('peer bot', row.text) } : row,
+              ),
+              join(dataRoot, 'workspaces', threadId),
+            );
+          },
         );
         if (succeeded === 'deferred') {
           const resumeAt = new Date(Date.now() + 15000);

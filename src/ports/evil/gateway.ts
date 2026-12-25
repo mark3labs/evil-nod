@@ -17,6 +17,7 @@ export interface GatewayProvider {
     headers: Readonly<Record<string, string>>;
     body: Uint8Array;
   }): Promise<GatewayIngress | null>;
+  verifyRecipient?(event: GatewayIngress, signal: AbortSignal): Promise<void>;
   prepareDelivery(input: {
     installation: string;
     identity: string;
@@ -31,6 +32,8 @@ export interface GatewayProvider {
 
 export interface GatewayRuntime {
   respond(input: {
+    publicPersona?: string;
+    checkWebSearch?(): Promise<void>;
     text: string;
     transcript: readonly GatewayMessage[];
     sessionId: string;

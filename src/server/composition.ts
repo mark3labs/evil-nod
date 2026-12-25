@@ -4,6 +4,7 @@ import type { SecretRequest } from '../ports/evil/secret-request.ts';
 import { createApiSecrets } from './evil/secrets.ts';
 import { secretAction, secretRequests } from './evil/secret-request.ts';
 import { registerConnectors } from './evil/connectors.ts';
+import { gatewayBotId } from './evil/gateway-target.ts';
 import { createGatewayManager } from './evil/gateway-manager.ts';
 import { createGatewayRuntime } from './evil/gateway-runtime.ts';
 import { homedir } from 'node:os';
@@ -2646,9 +2647,9 @@ async function initializeApplication(
     await procedureCurator.start();
     startThreadConsumers = startThreadWorkers.bind(undefined, {
       recoverGateway: async () => gateway?.recover(),
-      runGatewayTurn: async (turn, signal, current) => {
+      runGatewayTurn: async (turn, signal, current, privateDm) => {
         if (!gateway) return false;
-        return ledger.withTurn(turn.id, () => gateway!.run(turn, signal, current));
+        return ledger.withTurn(turn.id, () => gateway!.run(turn, signal, current, privateDm));
       },
       present: communication.present,
       taskChecks: tasks.resumeDue,
@@ -3759,7 +3760,7 @@ async function initializeApplication(
           source: 'event',
           sourceId: 'evil.gateway:' + item.id,
           sessionId: item.sessionId,
-          botId: item.nod,
+          botId: gatewayBotId(item.nod),
           channel: 'evil_gateway',
           background: true,
         });

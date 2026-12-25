@@ -69,6 +69,31 @@
   font-size: 14px;
   font-weight: 600;
 }
+.evil-slack-token-steps {
+  margin: 8px 0;
+  padding-inline-start: 20px;
+  list-style: decimal;
+}
+.evil-slack-token-steps li + li {
+  margin-top: 8px;
+}
+.evil-slack-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--color-bg-subtle);
+}
+.evil-slack-scope code {
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  user-select: all;
+}
 .evil-slack-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));

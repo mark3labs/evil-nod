@@ -80,6 +80,9 @@ export interface ConnectedMcpServer {
 
 export interface RuntimeContext {
   sharedConversation?: true;
+  publicPersona?: string;
+  checkWebSearch?(): Promise<void>;
+  privateDm?: true;
   secretRequest?(input: { id?: string; path?: string }): Promise<unknown>;
   proactivity?: {
     instructions: string;
@@ -398,6 +401,8 @@ export interface AgentSessionOptions extends ExecutionScope {
   lighterEffort?: boolean;
   automatic?: boolean;
   restricted?: boolean;
+  privateDm?: true;
+  channelSearch?: true;
   noTools?: true;
   ephemeral?: boolean;
   newRequest?: boolean;

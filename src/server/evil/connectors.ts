@@ -12,6 +12,7 @@ import {
   type ConnectorActivity,
   type ConnectorSummary,
 } from '../../shared/evil/connectors.ts';
+import { activeTarget, primaryNod } from './gateway-target.ts';
 import { transaction } from '../transaction.ts';
 import { openVaultValue, sealVaultValue } from '../vault-crypto.ts';
 
@@ -138,6 +139,12 @@ export function createConnectorSettings(
         users: [row.verified_owner, ...policy.users],
         conversations: policy.conversations,
         directMessages: policy.directMessages,
+        privateOwner:
+          policy.enabled && policy.directMessages && policy.privateOwnerDm
+            ? row.verified_owner
+            : undefined,
+        channelSettings: policy.channelSettings,
+        publicPersona: policy.publicPersona || undefined,
         strictMentions: policy.mentions,
         allJoined: policy.channels === 'joined',
         everyone: policy.everyone,
@@ -184,8 +191,9 @@ export function createConnectorSettings(
         };
       });
     },
-    async save(provider: string, input: z.infer<typeof save>) {
+    async save(provider: string, input: z.input<typeof save>) {
       const value = save.parse(input);
+      if (!value.policy.publicPersona) delete value.policy.publicPersona;
       const { channels, conversations, everyMessage, mentions, everyone } = value.policy;
       if (
         ((channels === 'joined' || channels === 'none') && conversations.length) ||
@@ -207,8 +215,8 @@ export function createConnectorSettings(
         (!value.policy.enabled || value.policy.replyPolicy === 'disabled')
       ) {
         const disabled = await pool.query<Row>(
-          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND (($5::jsonb->>'enabled'='false' AND policy=($5::jsonb || '{"enabled":true}'::jsonb))
-            OR ($5::jsonb->>'replyPolicy'='disabled' AND policy-'replyPolicy'=$5::jsonb-'replyPolicy')) RETURNING provider,installation,identity,revision,policy,verified_owner`,
+          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND (($5::jsonb->>'enabled'='false' AND ('{"privateOwnerDm":false}'::jsonb || policy)=($5::jsonb || '{"enabled":true}'::jsonb))
+            OR ($5::jsonb->>'replyPolicy'='disabled' AND ('{"privateOwnerDm":false}'::jsonb || policy)-'replyPolicy'=$5::jsonb-'replyPolicy')) RETURNING provider,installation,identity,revision,policy,verified_owner`,
           [
             owner,
             provider,
@@ -238,9 +246,17 @@ export function createConnectorSettings(
           (value.policy.mentions && !setup.capabilities.mentions))
       )
         throw failure('Connector provider does not support the requested capabilities.', 400);
-      if (value.policy.conversations.length) {
+      const overrides = value.policy.channelSettings?.map((setting) => setting.channel) ?? [];
+      if (
+        overrides.length &&
+        (provider !== 'slack' ||
+          new Set(overrides).size !== overrides.length ||
+          (channels !== 'joined' && overrides.some((channel) => !conversations.includes(channel))))
+      )
+        throw failure('Channel settings require distinct allowed Slack channels.', 400);
+      if (conversations.length || overrides.length) {
         const joined = new Set((await call(() => setup.conversations(supplied))).map((v) => v.id));
-        if (value.policy.conversations.some((v) => !joined.has(v)))
+        if ([...conversations, ...overrides].some((v) => !joined.has(v)))
           throw failure('Connector conversation is unavailable or not joined.', 400);
       }
       for (const user of value.policy.users) {
@@ -251,6 +267,14 @@ export function createConnectorSettings(
         existing !== null &&
         Object.keys(existing).length === Object.keys(supplied).length &&
         Object.keys(existing).every((k) => existing[k] === supplied[k]);
+      if (
+        !old?.verified_owner ||
+        !sameCredentials ||
+        old.identity !== (verified.identity ?? null) ||
+        connectorPolicy.parse(old.policy).botId !== value.policy.botId ||
+        !value.policy.directMessages
+      )
+        value.policy.privateOwnerDm = false;
       const ciphertext = sealVaultValue(
         await keyStore.getKey(),
         binding(provider, value.installation),
@@ -267,11 +291,7 @@ export function createConnectorSettings(
         verified.identity ?? null,
       ];
       await transaction(async (client) => {
-        const bot = await client.query(
-          'SELECT id FROM bots WHERE owner_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE',
-          [owner, value.policy.botId],
-        );
-        if (!bot.rowCount)
+        if (!(await activeTarget(client, owner, value.policy.botId)))
           throw failure('Connector requires an active bot belonging to this owner.', 400);
         const current = await client.query<Row>(
           'SELECT provider,installation,identity,revision,policy,ciphertext,verified_owner FROM evil_gateway_installations WHERE owner_id=$1 AND provider=$2 AND installation=$3 FOR UPDATE',
@@ -361,7 +381,7 @@ export function createConnectorSettings(
         );
         if (!consumed.rowCount) return false;
         const result = await client.query(
-          'UPDATE evil_gateway_installations SET verified_owner=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4',
+          `UPDATE evil_gateway_installations SET verified_owner=$5,revision=$6,policy=policy || '{"privateOwnerDm":false}'::jsonb WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4`,
           [owner, provider, installation, consumed.rows[0].revision, sender, randomUUID()],
         );
         return result.rowCount === 1;
@@ -390,11 +410,8 @@ export function createConnectorSettings(
       if (!claimed.rowCount) throw failure('Connector listener binding changed.', 409);
       if (row.revision !== revision || (policy.enabled && !row.verified_owner))
         throw failure('Connector is no longer active.', 409);
-      const bot = await pool.query(
-        'SELECT id FROM bots WHERE owner_id=$1 AND id=$2 AND archived_at IS NULL',
-        [owner, policy.botId],
-      );
-      if (!bot.rowCount) throw failure('Connector bot is no longer active.', 409);
+      if (!(await activeTarget(pool, owner, policy.botId)))
+        throw failure('Connector bot is no longer active.', 409);
       return callback({
         credentials: await secret(row),
         policy,
@@ -426,12 +443,15 @@ export async function registerConnectors(
     routes.get(path, async (_request, reply) => {
       reply.header('Cache-Control', 'no-store');
       return {
-        bots: (
-          await pool.query(
-            'SELECT id,name FROM bots WHERE owner_id=$1 AND archived_at IS NULL ORDER BY name',
-            [owner],
-          )
-        ).rows,
+        bots: [
+          { id: primaryNod, name: 'Nod (Primary)' },
+          ...(
+            await pool.query(
+              'SELECT id,name FROM bots WHERE owner_id=$1 AND archived_at IS NULL ORDER BY name',
+              [owner],
+            )
+          ).rows,
+        ],
         installations: await store.list(true),
         available: options.runtimeReady === true,
         unavailableReason: options.runtimeReady ? null : unavailableReason,

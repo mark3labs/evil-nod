@@ -10,6 +10,10 @@ import {
 import type { GatewayStore } from './gateway-store.ts';
 
 type Current = <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>;
+export type PrivateDm = (
+  input: Parameters<GatewayRuntime['respond']>[0],
+  check: () => Promise<void>,
+) => Promise<string>;
 export type GatewayAuthorization = {
   id: string;
   turnId: string;
@@ -44,6 +48,7 @@ export function createGateway(options: {
   store: GatewayStore;
   provider: GatewayProvider;
   runtime: GatewayRuntime;
+  privateDm?: PrivateDm;
   enqueue(client: PoolClient, item: { id: string; sessionId: string; nod: string }): Promise<void>;
   connected?(): boolean;
   authorize(input: GatewayAuthorization): Promise<false | ((client: PoolClient) => Promise<void>)>;
@@ -85,13 +90,39 @@ export function createGateway(options: {
       let text = initial.reply;
       if (text === null) {
         input.stage?.('model');
-        text = await runtime.respond({
+        const request = {
           text: initial.event.text,
           transcript: initial.transcript,
           sessionId,
           turnId,
           signal,
-        });
+        };
+        const check = async () => {
+          if (!provider.verifyRecipient) throw new GatewayError('preflight');
+          await provider.verifyRecipient(initial.event, signal);
+          const valid = await current((client) =>
+            store.load(client, id, sessionId, nod, 'pending'),
+          );
+          if (
+            !valid ||
+            valid.privateDm !== initial.privateDm ||
+            valid.webSearch !== initial.webSearch ||
+            options.connected?.() === false
+          )
+            throw new GatewayError('changed');
+        };
+        if (initial.privateDm) {
+          if (!options.privateDm) throw new GatewayError('preflight');
+          input.stage?.('delivery');
+          await check();
+          input.stage?.('model');
+          text = await options.privateDm(request, check);
+        } else
+          text = await runtime.respond({
+            ...request,
+            publicPersona: initial.publicPersona,
+            checkWebSearch: initial.webSearch ? check : undefined,
+          });
         signal.throwIfAborted();
         if (typeof text !== 'string' || !text.trim() || text.length > 100_000)
           throw new Error('Gateway runtime returned an invalid response.');

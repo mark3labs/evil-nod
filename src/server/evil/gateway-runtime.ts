@@ -14,6 +14,8 @@ export function createGatewayRuntime(dependencies: {
       };
       const result = await dependencies.runTurn({
         sharedConversation: true,
+        publicPersona: input.publicPersona,
+        checkWebSearch: input.checkWebSearch,
         threadId: input.sessionId,
         turnId: input.turnId,
         sessionId: input.sessionId,

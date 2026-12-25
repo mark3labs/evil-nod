@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { activeTarget, primaryNod } from './gateway-target.ts';
 import { transaction } from '../transaction.ts';
 
 import {
@@ -56,14 +57,6 @@ export function createGatewayStore(
     return result.rows[0];
   }
 
-  async function active(client: PoolClient, nod: string) {
-    const result = await client.query(
-      'SELECT 1 FROM bots WHERE owner_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE',
-      [owner, nod],
-    );
-    return !!result.rowCount;
-  }
-
   return {
     async initialize() {
       await pool.query(`CREATE TABLE IF NOT EXISTS evil_gateway_bindings (
@@ -97,9 +90,9 @@ export function createGatewayStore(
         `UPDATE turns t SET status='queued', started_at=NULL, lease_expires_at=NULL, fence_token=fence_token+1
          FROM evil_gateway_messages m WHERE t.owner_id=$1 AND m.owner_id=t.owner_id
          AND t.source='event' AND t.channel='evil_gateway' AND t.source_id='evil.gateway:'||m.id::text
-         AND t.session_id=m.session_id AND t.bot_id=m.nod AND t.status='running'
+         AND t.session_id=m.session_id AND t.bot_id IS NOT DISTINCT FROM NULLIF(m.nod,$2::uuid) AND t.status='running'
          AND m.status='pending' AND m.reply IS NOT NULL AND NOT m.blocked`,
-        [owner],
+        [owner, primaryNod],
       );
     },
     async counts() {
@@ -141,7 +134,7 @@ export function createGatewayStore(
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
           JSON.stringify([owner, input.provider, input.installation, input.identity]),
         ]);
-        if (!(await active(client, input.nod)))
+        if (!(await activeTarget(client, owner, input.nod)))
           throw new Error('Gateway binding requires an active bot belonging to this owner.');
         await client.query(
           `INSERT INTO evil_gateway_bindings(owner_id,provider,installation,identity,nod,generation,enabled,users,conversations,revision,reply_policy)
@@ -187,7 +180,7 @@ export function createGatewayStore(
           !current ||
           (revision && current.revision !== revision) ||
           !allowed(current, event) ||
-          !(await active(client, current.nod))
+          !(await activeTarget(client, owner, current.nod))
         )
           return 'denied';
         const existing = await client.query(
@@ -290,9 +283,15 @@ export function createGatewayStore(
         current.generation !== message.generation ||
         current.revision !== message.revision ||
         !allowed(current, message.event) ||
-        !(await active(client, nod))
+        !(await activeTarget(client, owner, nod))
       )
         return null;
+      const channel =
+        message.provider === 'slack' && message.event.kind === 'shared'
+          ? current.channelSettings?.find(
+              (setting) => setting.channel === message.event.conversation,
+            )
+          : undefined;
       const transcript = await client.query<TranscriptEntry>(
         'SELECT role,text FROM (SELECT role,text,sequence FROM evil_gateway_transcript WHERE owner_id=$1 AND session_id=$2 ORDER BY sequence DESC LIMIT 30) recent ORDER BY sequence',
         [owner, sessionId],
@@ -306,6 +305,12 @@ export function createGatewayStore(
         reply: message.reply,
         replyPolicy: current.replyPolicy ?? 'rules',
         event: message.event,
+        privateDm:
+          message.provider === 'slack' &&
+          message.event.kind === 'direct' &&
+          current.privateOwner === message.event.sender,
+        publicPersona: channel?.persona || current.publicPersona,
+        webSearch: channel?.webSearch === true,
         channelAccess:
           message.event.kind === 'shared'
             ? {

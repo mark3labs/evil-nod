@@ -203,6 +203,7 @@ const emptyPolicy: ConnectorPolicy = {
   enabled: false,
   mentions: true,
   directMessages: false,
+  privateOwnerDm: false,
   users: [],
   conversations: [],
 };
@@ -303,8 +304,25 @@ function Installation({
       update(saved);
     });
   }
+  const overrides = policy.channelSettings ?? [];
+  function updateChannel(channel: string, patch: { webSearch?: boolean; persona?: string }) {
+    const next = {
+      channel,
+      webSearch: false,
+      persona: '',
+      ...overrides.find((row) => row.channel === channel),
+      ...patch,
+    };
+    setPolicy({
+      ...policy,
+      channelSettings: [
+        ...overrides.filter((row) => row.channel !== channel),
+        ...(next.webSearch || next.persona ? [next] : []),
+      ],
+    });
+  }
   const choices = new Map(channels?.map((channel) => [channel.id, channel.name]));
-  for (const id of policy.conversations)
+  for (const id of [...policy.conversations, ...overrides.map((row) => row.channel)])
     if (!choices.has(id)) choices.set(id, channels ? 'No longer joined' : 'Selected channel');
   return (
     <section className="account-region" aria-busy={busy} data-analytics-private>
@@ -336,7 +354,7 @@ function Installation({
             options={bots.map((bot) => ({ value: bot.id, label: bot.name }))}
             value={validBot ? policy.botId : ''}
             placeholder="Choose a bot"
-            onValueChange={(botId) => setPolicy({ ...policy, botId })}
+            onValueChange={(botId) => setPolicy({ ...policy, botId, privateOwnerDm: false })}
           />
         </SettingRow>
       )}
@@ -356,11 +374,20 @@ function Installation({
               <h4 className="evil-slack-section">
                 {item ? 'Replace credentials' : 'Install the app and add tokens'}
               </h4>
-              <p className="field-hint">
-                Install to your workspace under OAuth &amp; Permissions. In Basic Information,
-                generate an app-level token with <code>connections:write</code>. Keep both tokens
-                out of chat.
-              </p>
+              <ol className="evil-slack-token-steps">
+                <li>
+                  In <strong>OAuth &amp; Permissions</strong>, install the app to your workspace and
+                  copy the bot user OAuth token.
+                </li>
+                <li>
+                  In <strong>Basic Information</strong>, generate an app-level token with only this
+                  scope:
+                  <div className="evil-slack-scope">
+                    Required permission <code>connections:write</code>
+                  </div>
+                </li>
+              </ol>
+              <p className="field-hint">Paste both tokens below. Keep them out of chat.</p>
               <div className="evil-slack-fields">
                 <Field label="Bot user OAuth token">
                   <Input
@@ -528,6 +555,7 @@ function Installation({
                   {
                     ...policy,
                     channels,
+                    channelSettings: undefined,
                     conversations: [],
                     ...(channels === 'none'
                       ? { directMessages: true, everyone: false, everyMessage: false }
@@ -538,9 +566,12 @@ function Installation({
               }
             />
           </SettingRow>
-          {scope === 'selected' && (
+          {scope !== 'none' && (
             <>
-              <SettingRow label="Joined channels">
+              <SettingRow
+                label="Joined channels"
+                description="Load channels to customize the public persona or allow web searches. Search queries go to a search provider. Private Nod data stays unavailable."
+              >
                 <Button
                   variant="secondary"
                   disabled={busy}
@@ -563,21 +594,55 @@ function Installation({
                 <Notice kind="info">Invite the app to a channel, then refresh channels.</Notice>
               )}
               {[...choices].map(([id, name]) => (
-                <SettingRow compact key={id} label={name} description={id}>
-                  <Checkbox
-                    aria-label={name + ' ' + id}
-                    disabled={busy}
-                    checked={policy.conversations.includes(id)}
-                    onCheckedChange={(checked) =>
-                      setPolicy({
-                        ...policy,
-                        conversations: checked
-                          ? [...policy.conversations, id]
-                          : policy.conversations.filter((value) => value !== id),
-                      })
-                    }
-                  />
-                </SettingRow>
+                <div key={id}>
+                  <SettingRow compact label={name} description={id}>
+                    {scope === 'selected' && (
+                      <Checkbox
+                        aria-label={name + ' ' + id}
+                        disabled={busy}
+                        checked={policy.conversations.includes(id)}
+                        onCheckedChange={(checked) =>
+                          setPolicy({
+                            ...policy,
+                            channelSettings: checked
+                              ? policy.channelSettings
+                              : overrides.filter((row) => row.channel !== id),
+                            conversations: checked
+                              ? [...policy.conversations, id]
+                              : policy.conversations.filter((value) => value !== id),
+                          })
+                        }
+                      />
+                    )}
+                  </SettingRow>
+                  {(scope === 'joined' || policy.conversations.includes(id)) && (
+                    <details className="evil-slack-panel">
+                      <summary>
+                        Channel settings · Web search{' '}
+                        {overrides.find((row) => row.channel === id)?.webSearch ? 'on' : 'off'}
+                      </summary>
+                      <SettingRow label="Public web search">
+                        <Switch
+                          aria-label={'Web search for ' + name}
+                          disabled={busy}
+                          checked={overrides.find((row) => row.channel === id)?.webSearch ?? false}
+                          onCheckedChange={(webSearch) => updateChannel(id, { webSearch })}
+                        />
+                      </SettingRow>
+                      <Field
+                        label="Channel persona"
+                        hint="Overrides the public persona here. Use only information everyone in this channel may see."
+                      >
+                        <Input
+                          disabled={busy}
+                          maxLength={2000}
+                          value={overrides.find((row) => row.channel === id)?.persona ?? ''}
+                          onChange={(event) => updateChannel(id, { persona: event.target.value })}
+                        />
+                      </Field>
+                    </details>
+                  )}
+                </div>
               ))}
             </>
           )}
@@ -649,7 +714,7 @@ function Installation({
                   checked={policy.directMessages}
                   onCheckedChange={(directMessages) =>
                     setPolicy(
-                      { ...policy, channels: scope, directMessages },
+                      { ...policy, channels: scope, directMessages, privateOwnerDm: false },
                       policy.everyone && !directMessages ? '' : members,
                     )
                   }
@@ -675,6 +740,33 @@ function Installation({
               />
             </Field>
           )}
+          <SettingRow
+            label="Private owner DMs"
+            description="Let the linked account receive answers from private chat history, memory, schedules, tasks, files and connected apps in Slack. Read-only. Relinking, changing bots or replacing credentials turns this off."
+          >
+            <Switch
+              aria-label="Private owner DMs"
+              disabled={
+                busy ||
+                !item.verifiedOwner ||
+                !policy.directMessages ||
+                policy.botId !== item.policy.botId
+              }
+              checked={policy.privateOwnerDm}
+              onCheckedChange={(privateOwnerDm) => setPolicy({ ...policy, privateOwnerDm })}
+            />
+          </SettingRow>
+          <Field
+            label="Public persona (optional)"
+            hint="Describe how the bot should respond in shared conversations. Leave out private information."
+          >
+            <Input
+              disabled={busy}
+              maxLength={2000}
+              value={policy.publicPersona ?? ''}
+              onChange={(event) => setPolicy({ ...policy, publicPersona: event.target.value })}
+            />
+          </Field>
           <SettingRow
             label="Reply policy"
             description={

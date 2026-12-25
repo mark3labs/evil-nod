@@ -1,6 +1,7 @@
 import { EventEmitter, once } from 'node:events';
 import type { Pool } from 'pg';
 import type { GatewayFactory, GatewayListener, GatewayRuntime } from '../../ports/evil/gateway.ts';
+import { primaryNod } from './gateway-target.ts';
 import { GatewayError } from './gateway-error.ts';
 import type { ConnectorActivity, ConnectorSummary } from '../../shared/evil/connectors.ts';
 import type { ThreadDependencies } from '../thread.ts';
@@ -172,10 +173,14 @@ export async function createGatewayManager(options: {
       changes.emit('change');
     }
   }
-  const run: NonNullable<ThreadDependencies['runGatewayTurn']> = async (turn, signal, current) => {
-    if (!turn.botId) return false;
+  const run: NonNullable<ThreadDependencies['runGatewayTurn']> = async (
+    turn,
+    signal,
+    current,
+    privateDm,
+  ) => {
     const id = turn.sourceId.slice('evil.gateway:'.length);
-    const nod = turn.botId;
+    const nod = turn.botId ?? primaryNod;
     while (true) {
       signal.throwIfAborted();
       const work = await current((client) =>
@@ -197,6 +202,7 @@ export async function createGatewayManager(options: {
         store,
         revision: entry.revision,
         provider: entry.listener,
+        privateDm,
         connected: () =>
           !closed && entries.get(route) === entry && !!entry.listener && !entry.error,
         runtime: {

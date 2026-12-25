@@ -7,6 +7,14 @@ export const connectorPolicy = z.strictObject({
   conversations: z.array(id).max(500),
   users: z.array(id).max(500),
   directMessages: z.boolean(),
+  privateOwnerDm: z.boolean().default(false),
+  channelSettings: z
+    .array(
+      z.strictObject({ channel: id, webSearch: z.boolean(), persona: z.string().trim().max(2000) }),
+    )
+    .max(500)
+    .optional(),
+  publicPersona: z.string().trim().max(2000).optional(),
   mentions: z.boolean(),
   channels: z.enum(['joined', 'selected', 'none']).optional(),
   everyone: z.boolean().optional(),

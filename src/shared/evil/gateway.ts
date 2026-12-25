@@ -25,6 +25,9 @@ export type GatewayBinding = {
   enabled: boolean;
   replyPolicy?: ConnectorPolicy['replyPolicy'];
   directMessages?: boolean;
+  privateOwner?: string;
+  channelSettings?: ConnectorPolicy['channelSettings'];
+  publicPersona?: string;
   strictMentions?: boolean;
   allJoined?: boolean;
   everyone?: boolean;
