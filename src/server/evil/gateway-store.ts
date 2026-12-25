@@ -343,6 +343,13 @@ export function createGatewayStore(
       return result.rowCount === 1;
     },
 
+    async deferAttempt(client: PoolClient, id: string, text: string) {
+      const result = await client.query(
+        "UPDATE evil_gateway_messages SET status='pending',reply=$3 WHERE owner_id=$1 AND id=$2 AND status='attempting'",
+        [owner, id, text],
+      );
+      if (!result.rowCount) throw new Error('Gateway message is not attempting.');
+    },
     async finish(client: PoolClient, id: string, text: string) {
       const result = await client.query<{ sessionId: string; event: GatewayIngress }>(
         `UPDATE evil_gateway_messages SET status='delivered' WHERE owner_id=$1 AND id=$2 AND status='attempting'

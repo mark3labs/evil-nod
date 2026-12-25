@@ -263,7 +263,7 @@ Choose **Mentions only** to require a mention every turn. **Every message** also
 
 - **Automatic** allows replies to eligible messages in the same Slack thread or DM without a separate owner rule. It doesn't let the bot start conversations or expand its audience.
 - **Owner rules** requires a matching [owner rule](/trust/approvals/#your-rules). Manage these rules in your private Nod chat. Changing the policy or disconnecting Slack doesn't remove existing rules.
-- **Disabled** prevents replies even if the connector is enabled.
+- **Disabled** prevents replies even if the connector is enabled. You can save this change on its own even when the connector runtime is unavailable.
 
 With **Automatic**, Trust checks the saved access settings instead of asking a model to interpret your written rules. Use **Owner rules** if those rules limit what the bot may send. Missing identity or membership details block delivery.
 

@@ -193,7 +193,6 @@ export function createConnectorSettings(
         (everyMessage && mentions)
       )
         throw failure('Conflicting channel access or reply settings.', 400);
-      if (value.policy.enabled && !options.runtimeReady) throw failure(unavailableReason, 503);
       if (
         new Set(value.policy.users).size !== value.policy.users.length ||
         new Set(value.policy.conversations).size !== value.policy.conversations.length
@@ -208,7 +207,7 @@ export function createConnectorSettings(
         (!value.policy.enabled || value.policy.replyPolicy === 'disabled')
       ) {
         const disabled = await pool.query<Row>(
-          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND (policy=($5::jsonb || '{"enabled":true}'::jsonb)
+          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND (($5::jsonb->>'enabled'='false' AND policy=($5::jsonb || '{"enabled":true}'::jsonb))
             OR ($5::jsonb->>'replyPolicy'='disabled' AND policy-'replyPolicy'=$5::jsonb-'replyPolicy')) RETURNING provider,installation,identity,revision,policy,verified_owner`,
           [
             owner,
@@ -221,6 +220,7 @@ export function createConnectorSettings(
         );
         if (disabled.rows[0]) return summary(disabled.rows[0]);
       }
+      if (value.policy.enabled && !options.runtimeReady) throw failure(unavailableReason, 503);
       const existing = old ? await secret(old) : null;
       const supplied = value.credentials ?? existing;
       if (!supplied) throw failure('Connector credentials are required.', 400);

@@ -26,7 +26,7 @@ export interface GatewayProvider {
     participant: string | null;
     text: string;
     signal: AbortSignal;
-  }): Promise<() => Promise<void>>;
+  }): Promise<() => Promise<void | 'not-started'>>;
 }
 
 export interface GatewayRuntime {

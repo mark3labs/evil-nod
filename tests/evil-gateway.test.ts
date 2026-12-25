@@ -51,6 +51,8 @@ test(
       const queued: Array<{ id: string; sessionId: string; nod: string }> = [];
       const histories: string[][] = [];
       let revoke = false;
+      let eligible = true;
+      let leaveDuringReview = false;
       const provider: GatewayProvider = {
         id: 'provider',
         capabilities: {
@@ -65,6 +67,7 @@ test(
           return event;
         },
         async prepareDelivery({ text }) {
+          if (!eligible) throw new Error('member left');
           return async () => {
             deliveries.push(text);
           };
@@ -77,6 +80,7 @@ test(
           queued.push(work);
         },
         async authorize() {
+          if (leaveDuringReview) eligible = false;
           return async () => {};
         },
         runtime: {
@@ -159,11 +163,26 @@ test(
       event = { ...event, messageId: 'four' };
       assert.equal(await gateway.ingress(input), 'accepted');
       revoke = false;
+      leaveDuringReview = true;
+      await assert.rejects(run(queued[3]), /verify the recipient/);
+      assert.equal(deliveries.length, 2);
+      leaveDuringReview = false;
+      eligible = true;
+      const prepare = provider.prepareDelivery;
+      provider.prepareDelivery = async () => async () => 'not-started' as const;
+      assert.equal(await run(queued[3]), 'deferred');
+      const generations = histories.length;
+      provider.prepareDelivery = prepare;
+      assert.equal(await run(queued[3]), true);
+      assert.equal(histories.length, generations);
+      assert.equal(deliveries.length, 3);
+      event = { ...event, messageId: 'five' };
+      assert.equal(await gateway.ingress(input), 'accepted');
       provider.prepareDelivery = async () => async () => {
         throw new Error('uncertain');
       };
-      await assert.rejects(run(queued[3]), /uncertain/);
-      assert.equal(await run(queued[3]), false);
+      await assert.rejects(run(queued[4]), /uncertain/);
+      assert.equal(await run(queued[4]), false);
     } finally {
       await pool.end();
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);

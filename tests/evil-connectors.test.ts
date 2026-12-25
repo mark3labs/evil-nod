@@ -10,7 +10,7 @@ import {
   type ConnectorSetupProvider,
 } from '../src/ports/evil/connector-setup.ts';
 import { registerLocalAccess } from '../src/server/access.ts';
-import { registerConnectors } from '../src/server/evil/connectors.ts';
+import { createConnectorSettings, registerConnectors } from '../src/server/evil/connectors.ts';
 import { openVaultValue } from '../src/server/vault-crypto.ts';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -80,7 +80,19 @@ async function fixture(t: TestContext, runtimeReady: boolean) {
     mentions: true,
   };
   const input = { installation, revision: null, credentials, policy };
-  return { app: apps[0], owner, other, pool, key, foreign, archived, input, replacement, provider };
+  return {
+    app: apps[0],
+    owner,
+    other,
+    pool,
+    key,
+    keyStore,
+    foreign,
+    archived,
+    input,
+    replacement,
+    provider,
+  };
 }
 
 test(
@@ -161,7 +173,7 @@ test(
   'a second workspace cannot claim the same listener and an outage cannot block disabling',
   options,
   async (t) => {
-    const { owner, input, provider } = await fixture(t, true);
+    const { owner, input, provider, pool, keyStore } = await fixture(t, true);
     const saved = await owner.save('slack', input);
     await assert.rejects(
       owner.save('slack', {
@@ -182,7 +194,18 @@ test(
     provider.test = async () => {
       throw new ConnectorSetupError('auth.test', 'unavailable', 503);
     };
-    const off = await owner.save('slack', {
+    const offline = createConnectorSettings(pool, 'owner-0', keyStore, [provider], {
+      runtimeReady: false,
+    });
+    await assert.rejects(
+      offline.save('slack', {
+        installation,
+        revision: active.revision,
+        policy: { ...active.policy, replyPolicy: 'disabled', everyone: true },
+      }),
+      { statusCode: 503 },
+    );
+    const off = await offline.save('slack', {
       installation,
       revision: active.revision,
       policy: { ...active.policy, replyPolicy: 'disabled' },

@@ -223,6 +223,10 @@ test('Slack resumes a stored reply after socket startup without a new inbound ev
   await send();
   assert.equal(post.mock.callCount(), 1);
   assert.equal(post.mock.calls[0].arguments[0], 'chat.postMessage');
+  const pending = await adapter.prepareDelivery(input);
+  await adapter.stop();
+  assert.equal(await pending(), 'not-started');
+  assert.equal(post.mock.callCount(), 1);
 });
 
 test('Slack stop invalidates startup while identity is pending', async (t) => {

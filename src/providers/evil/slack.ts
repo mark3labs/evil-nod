@@ -417,7 +417,7 @@ export class SlackAdapter implements GatewayProvider {
     return async () => {
       input.signal.throwIfAborted();
       if (!this.running || !this.verified || this.currentIdentity !== identity)
-        throw new SlackError('delivery', 'not_running');
+        return 'not-started' as const;
       await this.api.call(
         'chat.postMessage',
         {

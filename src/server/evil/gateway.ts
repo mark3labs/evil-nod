@@ -114,6 +114,17 @@ export function createGateway(options: {
         text,
         signal,
       };
+      input.stage?.('trust');
+      const validate = await authorize({
+        id,
+        replyPolicy: initial.replyPolicy,
+        turnId,
+        nod,
+        delivery,
+        channelAccess: initial.channelAccess,
+      });
+      if (!validate) throw new GatewayError('rule');
+      if (options.connected?.() === false) return 'deferred' as const;
       input.stage?.('delivery');
       let send;
       try {
@@ -135,16 +146,6 @@ export function createGateway(options: {
         throw new GatewayError('preflight', error);
       }
       if (options.connected?.() === false) return 'deferred' as const;
-      input.stage?.('trust');
-      const validate = await authorize({
-        id,
-        replyPolicy: initial.replyPolicy,
-        turnId,
-        nod,
-        delivery,
-        channelAccess: initial.channelAccess,
-      });
-      if (!validate) throw new GatewayError('rule');
       const attempted = await current(async (client) => {
         const valid = await store.load(client, id, sessionId, nod, 'pending');
         if (
@@ -171,7 +172,10 @@ export function createGateway(options: {
         signal.throwIfAborted();
         await validate(client);
         input.stage?.('delivery');
-        await send();
+        if ((await send()) === 'not-started') {
+          await store.deferAttempt(client, id, text);
+          return 'deferred' as const;
+        }
         signal.throwIfAborted();
         await store.finish(client, id, text);
         return true;

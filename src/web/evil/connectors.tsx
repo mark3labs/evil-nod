@@ -229,6 +229,12 @@ function Installation({
   const policy = draft?.policy ?? item?.policy ?? emptyPolicy;
   const replyPolicy = policy.replyPolicy ?? 'rules';
   const members = draft?.members ?? policy.users.join(', ');
+  const users = [...new Set(members.split(/[\s,]+/).filter(Boolean))];
+  const disablingReplies =
+    item &&
+    replyPolicy === 'disabled' &&
+    JSON.stringify({ ...policy, users, replyPolicy }) ===
+      JSON.stringify({ ...item.policy, replyPolicy });
   const stale = !!draft && draft.base !== item?.revision;
   const scope =
     policy.channels ??
@@ -280,7 +286,6 @@ function Installation({
   function save() {
     void run('save Slack installation', async () => {
       const tokens = mode === 'tokens';
-      const users = [...new Set(members.split(/[\s,]+/).filter(Boolean))];
       const next = tokens ? { ...(item?.policy ?? policy), enabled: false } : { ...policy, users };
       const saved = await api<ConnectorSummary>(slack, {
         method: 'PUT',
@@ -729,7 +734,7 @@ function Installation({
                 !draft ||
                 stale ||
                 !validBot ||
-                (policy.enabled && (!item.available || !item.verifiedOwner))
+                (policy.enabled && !disablingReplies && (!item.available || !item.verifiedOwner))
               }
               onClick={save}
             >
