@@ -19,7 +19,11 @@ Open **Settings > Vault > API secrets** and select **Add API secret**. Give the 
 
 For a bearer token, keep **Authorization** and **Add the Bearer prefix** selected. Paste just the token into **Secret value**, not into chat. For an API key, enter the header your service requires, such as `X-API-Key`. Custom headers must start with `X-` and end in `-Key` or `-Token`.
 
-In a private Nod chat, try “Use Reports to get my weekly totals from /reports/weekly.” Check the secret name, address, path and query before approving. Nod asks for each GET, even if you allow other app actions automatically. Changing or deleting the secret invalidates pending requests. Scheduled runs, shared chats and background work can't use it.
+In a private Nod chat, try “Use Reports to get my weekly totals from /reports/weekly.” Nod can send GET, POST, PUT, PATCH and DELETE requests. All except GET can include a JSON body up to 64 KiB. By default, check the method, secret name, address, path, query and body before approving each request.
+
+For automatic access, open **Evil Settings → Apps**, find the secret and choose **Auto-approve** for the methods you want. Each method covers **every path** on that service, including future endpoints. To allow all five, choose **Auto-approve** on the secret itself. Check the list and save. Editing the secret resets its grants. Editing or deleting it invalidates pending requests.
+
+Under **Evil Settings → Permissions**, check the [execution contexts](/trust/approvals/#evil-nod-app-permissions). **Tasks** covers background tasks you start in Nod. **Schedules** and **Background work** (event-driven work) are off by default. Unattended runs can only list secrets with at least one auto-approved method in that context. Each request still needs a grant for its own method. These switches apply to all apps. Shared chats, external chat channels and proactive exploration can't use API secrets.
 
 The server adds the header and won't follow redirects. The model sees the secret's name and service, and receives the JSON response (up to 256 KiB). Nod filters common echoes of the credential, but a service can return sensitive data in other forms. Use only services you trust and give tokens the fewest permissions needed. Even a GET can change data on some services.
 

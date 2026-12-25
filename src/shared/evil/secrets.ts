@@ -20,3 +20,16 @@ export function validPath(path: string) {
     return false;
   }
 }
+
+export const secretMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type SecretInput = { id?: string; path?: string; method?: string; body?: unknown };
+
+export function secretPayload(method: string, body?: string) {
+  if (!secretMethods.some((item) => item === method))
+    throw new Error('Unsupported API request method.');
+  if (body === undefined) return;
+  if (method === 'GET') throw new Error('GET requests cannot include a body.');
+  if (typeof body !== 'string' || new TextEncoder().encode(body).length > 65536)
+    throw new Error('Use a JSON request body up to 64 KiB.');
+  JSON.parse(body);
+}

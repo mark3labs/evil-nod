@@ -1,3 +1,4 @@
+import type { SecretInput } from '../shared/evil/secrets.ts';
 import type { Presentation } from '../shared/presentation.ts';
 import type { AnswerChoices } from '../shared/answer-choices.ts';
 import type { ProviderUsageEvent } from './provider-usage.ts';
@@ -83,7 +84,7 @@ export interface RuntimeContext {
   publicPersona?: string;
   checkWebSearch?(): Promise<void>;
   privateDm?: () => Promise<void>;
-  secretRequest?(input: { id?: string; path?: string }): Promise<unknown>;
+  secretRequest?(input: SecretInput): Promise<unknown>;
   proactivity?: {
     instructions: string;
     issues: Array<

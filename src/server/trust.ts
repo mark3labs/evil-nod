@@ -140,18 +140,29 @@ export function createTrust(options: {
     signal?.throwIfAborted();
     const origin = await turnOrigin(turn.turnId);
     if (!origin) throw new Error('This turn is no longer running.');
-    if (action === 'NOD_secret_request') {
-      if (origin.channel !== 'web' || origin.source !== 'user' || origin.scheduledResume)
-        throw new Error('Use API secrets in a direct owner chat in Nod.');
-      return { confirm: true, reason: 'rule', instructionRevision: {} };
-    }
+    const secret = action === 'NOD_secret_request';
+    if (
+      secret &&
+      (origin.channel !== 'web' || !['user', 'event', 'schedule'].includes(origin.source))
+    )
+      throw new Error('API secrets require a private Nod chat, task or schedule.');
     if (permission?.policy === 'deny') {
       await withTurnLock(turn.turnId, (client) => permission.record(client, 'Denied'));
       throw Object.assign(new Error('The owner denied this app operation in Evil Settings.'), {
         notRun: true,
       });
     }
-    if (permission && permissionBypass(permission, action, !!change)) {
+    const automatic = permissionBypass(permission, action, !!change);
+    if (secret && !automatic) {
+      if (!permission && !Object.keys(args).length)
+        return { confirm: false, basis: { kind: 'read' }, instructionRevision: {} };
+      if (origin.source !== 'user' || origin.scheduledResume)
+        throw new Error(
+          'Enable auto-approval for this API method and context in Evil Settings before unattended use.',
+        );
+      return { confirm: true, reason: 'rule', instructionRevision: {} };
+    }
+    if (permission && automatic) {
       const basis: TrustBasis = { kind: 'rule', quote: 'Allowed by Evil Settings' };
       await withTurnLock(turn.turnId, async (client) => {
         await permission.record(client, allowedPolicy(permission, basis, true));

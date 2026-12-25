@@ -45,7 +45,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createAgentBrowserComputer } from '../src/providers/agent-browser/index.ts';
 
 test('secret GET rejects unsafe destinations, paths and headers before sending credentials', async (t) => {
-  const get = t.mock.method(https, 'get', () => {
+  const get = t.mock.method(https, 'request', () => {
     throw new Error('Unexpected request');
   });
   const secret = {
@@ -97,6 +97,8 @@ test('secret GET keeps the exact target, strips credential echoes and never foll
   const value = 'fixture+/=token';
   const path = '/v1/items?a=%2F&a=2';
   const send = () => requestWithSecret(secret, value, path, new AbortController().signal);
+  let payload: string | undefined;
+  let expectedMethod = 'GET';
   let statusCode = 401;
   let body = JSON.stringify({
     reason: 'expired',
@@ -111,10 +113,16 @@ test('secret GET keeps the exact target, strips credential echoes and never foll
   });
   const get = t.mock.method(
     https,
-    'get',
+    'request',
     (url: URL, options: https.RequestOptions, respond: (stream: Readable) => void) => {
       assert.equal(url.origin, secret.origin);
       assert.equal(options.path, path);
+      assert.equal(options.method, expectedMethod);
+      if (payload)
+        assert.equal(
+          (options.headers as Record<string, unknown>)['Content-Length'],
+          Buffer.byteLength(payload),
+        );
       assert.equal(options.agent, false);
       assert.equal(typeof options.lookup, 'function');
       assert.ok(options.headers && 'Authorization' in options.headers);
@@ -123,8 +131,12 @@ test('secret GET keeps the exact target, strips credential echoes and never foll
         statusCode,
         headers: { 'content-type': 'application/problem+json', location: 'https://other.example' },
       });
-      respond(stream);
-      return stream;
+      return Object.assign(stream, {
+        end: (data?: string) => {
+          assert.equal(data, payload);
+          respond(stream);
+        },
+      });
     },
   );
   assert.deepEqual(await send(), {
@@ -142,6 +154,14 @@ test('secret GET keeps the exact target, strips credential echoes and never foll
   );
   body = JSON.stringify('a'.repeat(300_000));
   await assert.rejects(send(), /too large/);
+  const write = (method: string) =>
+    requestWithSecret(secret, value, path, new AbortController().signal, method, payload);
+  payload = JSON.stringify({ text: 'synthetic ✓' });
+  await assert.rejects(write('GET'), /body/);
+  await assert.rejects(write('CONNECT'), /method/);
+  statusCode = 204;
+  for (expectedMethod of ['POST', 'PATCH', 'PUT', 'DELETE'])
+    assert.deepEqual(await write(expectedMethod), { status: 204, data: null });
   get.mock.mockImplementation(() => {
     throw new Error(value);
   });

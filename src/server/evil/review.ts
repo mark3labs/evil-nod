@@ -7,6 +7,16 @@ import { createPermissionStore, resolvePermission } from './permissions.ts';
 type Origin = NonNullable<Awaited<ReturnType<typeof turnOrigin>>>;
 type Catalog = ReturnType<typeof createPermissionCatalog>;
 
+export function permissionContext(origin: Origin) {
+  return origin.source === 'event'
+    ? 'background'
+    : origin.source === 'schedule' || origin.scheduledResume
+      ? 'schedule'
+      : origin.taskId || origin.source === 'task'
+        ? 'task'
+        : 'conversation';
+}
+
 export async function permissionReview(
   pool: Pool,
   ownerId: string,
@@ -18,14 +28,7 @@ export async function permissionReview(
   details?: unknown,
 ) {
   if (!origin || !['user', 'event', 'schedule', 'task'].includes(origin.source)) return;
-  const context =
-    origin.source === 'event'
-      ? 'background'
-      : origin.source === 'schedule' || origin.scheduledResume
-        ? 'schedule'
-        : origin.taskId || origin.source === 'task'
-          ? 'task'
-          : 'conversation';
+  const context = permissionContext(origin);
   const store = createPermissionStore(pool, ownerId);
   const { revision, settings } = await store.read();
   const target = await catalog.identify(action, prepared, details, turn);

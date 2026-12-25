@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
-import { validPath } from '../../shared/evil/secrets.ts';
+import { validPath, secretPayload } from '../../shared/evil/secrets.ts';
 import type { SecretRequest } from '../../ports/evil/secret-request.ts';
 import { isPublicHttpUrl } from '../../shared/public-address.ts';
 import { isPublicAddress, publicLookup } from '../agent-browser/network.ts';
@@ -48,9 +48,10 @@ async function readJson(response: IncomingMessage, value: string, credential: st
   const status = response.statusCode;
   if (!status || status < 200 || status >= 600)
     throw new RequestError('Invalid API response status.');
-  const fail = (reason: string) => new RequestError('API GET (HTTP ' + status + '): ' + reason);
+  const fail = (reason: string) => new RequestError('API request (HTTP ' + status + '): ' + reason);
   if (status >= 300 && status < 400) throw fail('Redirects are blocked.');
-  if (status === 204) return { status, data: null };
+  if (status === 204 || status === 205 || response.headers['content-length'] === '0')
+    return { status, data: null };
   if (
     !/^application\/(?:[\w.+-]+\+)?json\s*(?:;|$)/i.test(response.headers['content-type'] ?? '') ||
     (response.headers['content-encoding'] ?? 'identity') !== 'identity'
@@ -76,7 +77,10 @@ export const requestWithSecret: SecretRequest = async (
   value,
   path,
   signal,
+  method = 'GET',
+  body,
 ) => {
+  secretPayload(method, body);
   const target = isPublicHttpUrl(origin);
   if (
     !target.ok ||
@@ -85,8 +89,8 @@ export const requestWithSecret: SecretRequest = async (
     target.url.port ||
     (isIP(target.host) && !isPublicAddress(target.host))
   )
-    throw new Error('API GET requires a public HTTPS origin.');
-  if (!validPath(path)) throw new Error('Invalid API GET path.');
+    throw new Error('API request requires a public HTTPS origin.');
+  if (!validPath(path)) throw new Error('Invalid API request path.');
   if (
     (!/^authorization$/i.test(header) &&
       (bearer || !/^x-(?:[a-z0-9]+-)*(?:key|token)$/i.test(header))) ||
@@ -103,10 +107,11 @@ export const requestWithSecret: SecretRequest = async (
     deadline.throwIfAborted();
     response = await new Promise<IncomingMessage>((resolve, reject) => {
       https
-        .get(
+        .request(
           target.url,
           {
             path,
+            method,
             agent: false,
             rejectUnauthorized: true,
             lookup: publicLookup(),
@@ -114,17 +119,24 @@ export const requestWithSecret: SecretRequest = async (
             headers: {
               Accept: 'application/json',
               'Accept-Encoding': 'identity',
+              ...(body === undefined
+                ? {}
+                : {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(body),
+                  }),
               [header]: credential,
             },
           },
           resolve,
         )
-        .on('error', reject);
+        .on('error', reject)
+        .end(body);
     });
     return await readJson(response, value, credential);
   } catch (error) {
     if (deadline.aborted)
-      throw new Error(signal.aborted ? 'API GET cancelled.' : 'API GET timed out.');
+      throw new Error(signal.aborted ? 'API request cancelled.' : 'API request timed out.');
     if (error instanceof RequestError) throw error;
     if (error instanceof Error && error.message === 'Private network destinations are blocked.')
       throw new Error(error.message);
@@ -142,7 +154,7 @@ export const requestWithSecret: SecretRequest = async (
       ].includes(code)
         ? code
         : 'network or TLS error';
-    throw new Error('API GET failed: ' + reason + '.');
+    throw new Error('API request failed: ' + reason + '.');
   } finally {
     response?.destroy();
   }

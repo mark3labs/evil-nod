@@ -1,3 +1,4 @@
+import type { SecretInput } from '../shared/evil/secrets.ts';
 import type { PrivateDm } from './evil/gateway.ts';
 import { respondPrivate } from './evil/private-dm.ts';
 import { GatewayError } from './evil/gateway-error.ts';
@@ -430,11 +431,7 @@ export interface ThreadDependencies {
   runTurn: (context: RuntimeContext) => Promise<RuntimeResult>;
   speech: Pick<SpeechService, 'synthesize'> & Partial<Pick<SpeechService, 'configured'>>;
   audioReplies?: () => Promise<SpeechReplyMode>;
-  secretRequest?: (
-    turn: TurnRef,
-    input: { id?: string; path?: string },
-    signal: AbortSignal,
-  ) => Promise<unknown>;
+  secretRequest?: (turn: TurnRef, input: SecretInput, signal: AbortSignal) => Promise<unknown>;
   requestCredential: (
     turn: TurnRef,
     input: Parameters<RuntimeContext['requestCredential']>[0],
@@ -3503,9 +3500,9 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
         fenced((action, service, proposal, newAccount, query, connectionId) =>
           connections(action, service, ref, proposal, newAccount, query, connectionId),
         ),
-      ...(dependencies.secretRequest && turn.channel === 'web' && !turn.background
+      ...(dependencies.secretRequest && turn.channel === 'web'
         ? {
-            secretRequest: fenced((input: { id?: string; path?: string }) =>
+            secretRequest: fenced((input: SecretInput) =>
               dependencies.secretRequest!(ref, input, signal),
             ),
           }

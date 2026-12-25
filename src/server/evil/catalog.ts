@@ -1,3 +1,4 @@
+import { secretMethods, type ApiSecret } from '../../shared/evil/secrets.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { connectionCode } from '../../ports/integrations.ts';
@@ -119,20 +120,45 @@ function target(account: Account, operation: Operation) {
   );
 }
 
-export function createPermissionCatalog(integrations: Integrations) {
+export function createPermissionCatalog(
+  integrations: Integrations,
+  secrets?: { list(): Promise<ApiSecret[]> },
+) {
+  function secretTarget(secret: ApiSecret, method: string) {
+    const connectionId = 'evil.secret.' + secret.id;
+    const binding = secret.version;
+    return {
+      ...permissionTarget(connectionId, binding, method, 'evil.secret.json.v1'),
+      connectionId,
+      binding,
+    };
+  }
+  async function secretEntries() {
+    return ((await secrets?.list()) ?? []).map((secret) => ({
+      account: secretTarget(secret, 'GET').account,
+      label: `API secret · ${secret.name} · ${secret.origin}`,
+      tools: secretMethods.map((method) => ({
+        tool: secretTarget(secret, method).tool,
+        label: `${method} · all paths`,
+      })),
+    }));
+  }
   function accountId(entry: Account) {
     return permissionTarget(entry.connectionId, entry.binding, 'account', 'account').account;
   }
   async function list() {
     const accounts = await integrations.permissionAccounts();
-    return accounts.map((entry) => {
-      const account = accountId(entry);
-      const tools = operations(entry).map((operation) => ({
-        tool: target(entry, operation).tool,
-        label: operation.label,
-      }));
-      return { account, label: `${entry.label} · ${account.slice(0, 8)}`, tools };
-    });
+    return [
+      ...(await secretEntries()),
+      ...accounts.map((entry) => {
+        const account = accountId(entry);
+        const tools = operations(entry).map((operation) => ({
+          tool: target(entry, operation).tool,
+          label: operation.label,
+        }));
+        return { account, label: `${entry.label} · ${account.slice(0, 8)}`, tools };
+      }),
+    ];
   }
   async function refresh(selected?: string) {
     const errors: string[] = [];
@@ -152,7 +178,11 @@ export function createPermissionCatalog(integrations: Integrations) {
     const accounts = (await integrations.permissionAccounts()).filter(
       (entry) => !selected || accountId(entry) === selected,
     );
-    if (selected && !accounts.length)
+    if (
+      selected &&
+      !accounts.length &&
+      !(await secretEntries()).some((entry) => entry.account === selected)
+    )
       throw Object.assign(new Error('This connected account changed. Reload permissions.'), {
         statusCode: 409,
       });
@@ -178,6 +208,7 @@ export function createPermissionCatalog(integrations: Integrations) {
   }
   let refreshing: { selected?: string; result: ReturnType<typeof refresh> } | undefined;
   return {
+    secretTarget,
     async unlisted(connectionId: string, action: string) {
       if (!z.uuid().safeParse(connectionId).success) return;
       const binding = await integrations.binding(connectionId);
@@ -206,6 +237,13 @@ export function createPermissionCatalog(integrations: Integrations) {
       details?: unknown,
       turn?: TurnRef | false,
     ) {
+      if (action === 'NOD_secret_request') {
+        const secret = (await secrets?.list())?.find(
+          (item) => item.id === prepared.id && item.version === prepared.version,
+        );
+        const method = secretMethods.find((item) => item === prepared.method);
+        return secret && method ? secretTarget(secret, method) : undefined;
+      }
       const { connectionId } = prepared;
       if (!z.uuid().safeParse(connectionId).success || typeof connectionId !== 'string') return;
       const accounts = await integrations.permissionAccounts(
