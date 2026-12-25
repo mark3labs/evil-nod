@@ -131,10 +131,10 @@ test('secret GET keeps the exact target, strips credential echoes and never foll
         statusCode,
         headers: { 'content-type': 'application/problem+json', location: 'https://other.example' },
       });
-      respond(stream);
       return Object.assign(stream, {
         end: (data?: string) => {
           assert.equal(data, payload);
+          respond(stream);
         },
       });
     },

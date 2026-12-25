@@ -154,7 +154,9 @@ export function createTrust(options: {
     }
     const automatic = permissionBypass(permission, action, !!change);
     if (secret && !automatic) {
-      if (permission && (origin.source !== 'user' || origin.scheduledResume))
+      if (!permission && !Object.keys(args).length)
+        return { confirm: false, basis: { kind: 'read' }, instructionRevision: {} };
+      if (origin.source !== 'user' || origin.scheduledResume)
         throw new Error(
           'Enable auto-approval for this API method and context in Evil Settings before unattended use.',
         );

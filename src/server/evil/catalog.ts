@@ -208,6 +208,7 @@ export function createPermissionCatalog(
   }
   let refreshing: { selected?: string; result: ReturnType<typeof refresh> } | undefined;
   return {
+    secretTarget,
     async unlisted(connectionId: string, action: string) {
       if (!z.uuid().safeParse(connectionId).success) return;
       const binding = await integrations.binding(connectionId);

@@ -6983,8 +6983,8 @@ export const approvalCases = inParts(
           const [{ id, version }] = (await request('GET', endpoint)).json().secrets;
           const url = '/api/evil/permissions';
           const initial = (await request('GET', url)).json();
-          const account = initial.catalog.find((item: { label: string }) =>
-            item.label.includes(origin),
+          const account = initial.catalog.find(
+            (item: { label: string }) => item.label === `API secret · Reports · ${origin}`,
           );
           const patch = account.tools.find((item: { label: string }) =>
             item.label.startsWith('PATCH'),
@@ -7001,12 +7001,14 @@ export const approvalCases = inParts(
             },
           ]);
           assert.deepEqual(secretCalls.splice(0), [`PATCH ${origin}/item {"enabled":true}`]);
-          const scheduled = async () => {
+          const scheduled = async (
+            args: Record<string, unknown> = { id, path: '/scheduled', method: 'PATCH' },
+          ) => {
             const prompt = `Synthetic scheduled API ${randomUUID()}`;
             plans.set(prompt, {
               tool: 'secret_request',
               action: 'patch',
-              args: { id, path: '/scheduled', method: 'PATCH' },
+              args,
             });
             const schedule = await reminder();
             const turnId = await transaction(async (client) => {
@@ -7035,21 +7037,37 @@ export const approvalCases = inParts(
             await waitFor(turnId, 'succeeded|failed');
             assert.deepEqual(await approvalsFor(turnId), []);
             await request('DELETE', `/api/schedules/${schedule.id}`);
+            return JSON.stringify(results.get(turnId));
           };
+          const hidden = await scheduled({});
+          assert.ok(
+            !hidden.includes(id) && !hidden.includes(origin) && !hidden.includes('Reports'),
+          );
           await scheduled();
           assert.deepEqual(secretCalls, []);
           settings.contexts.schedule = true;
           const expanded = await request('PUT', url, { revision: grant.json().revision, settings });
           assert.equal(expanded.statusCode, 200);
+          const visible = await scheduled({});
+          assert.ok(
+            visible.includes(id) && visible.includes(origin) && !visible.includes(syntheticValue),
+          );
           await scheduled();
           assert.deepEqual(secretCalls.splice(0), [`PATCH ${origin}/scheduled undefined`]);
           const target = '/reports?q=<b>urgent</b>**test**[link](url)``';
           for (const path of [target, '/other']) {
-            const held = await propose(
-              'get',
-              { id, path, ...(path === '/other' ? { method: 'DELETE', body: { item: 42 } } : {}) },
-              'secret_request',
-            );
+            const held =
+              path === '/other'
+                ? (
+                    await taskTurn(randomUUID(), [
+                      {
+                        tool: 'secret_request',
+                        action: 'delete',
+                        args: { id, path, method: 'DELETE', body: { item: 42 } },
+                      },
+                    ])
+                  ).turnId
+                : await propose('get', { id, path }, 'secret_request');
             const [card] = await approvalsFor(held);
             assert.equal(card?.status, 'pending', JSON.stringify(results.get(held)));
             const question = await confirmationFor(card);

@@ -1,10 +1,15 @@
-import { validPath, secretPayload, type SecretInput } from '../../shared/evil/secrets.ts';
+import {
+  validPath,
+  secretMethods,
+  secretPayload,
+  type SecretInput,
+} from '../../shared/evil/secrets.ts';
 import type { Pool } from 'pg';
 import type { SecretRequest } from '../../ports/evil/secret-request.ts';
 import { turnOrigin, type ApprovalExecutionContext, type createApprovals } from '../approvals.ts';
 import { withTurnLock, type TurnRef } from '../thread.ts';
 import { askedBecause, type createTrust } from '../trust.ts';
-import { createPermissionStore } from './permissions.ts';
+import { createPermissionStore, resolvePermission } from './permissions.ts';
 import { permissionContext, permissionReview } from './review.ts';
 import type { createPermissionCatalog } from './catalog.ts';
 import type { createApiSecrets } from './secrets.ts';
@@ -35,11 +40,22 @@ export function secretRequests(
       const origin = await turnOrigin(turn.turnId);
       if (!origin) throw new Error('This turn is no longer running.');
       if (!Object.keys(input).length) {
-        await trust.check(turn, secretAction, input, signal);
+        const verdict = await trust.check(turn, secretAction, input, signal);
+        if (verdict.confirm) throw new Error('API secret listing requires permission.');
+        const context = permissionContext(origin);
+        let secrets = await store.list();
         const { settings } = await createPermissionStore(pool, ownerId).read();
-        if (settings.policy === 'deny' && settings.contexts[permissionContext(origin)])
+        if (context === 'schedule' || context === 'background') {
+          secrets = secrets.filter((secret) =>
+            secretMethods.some(
+              (method) =>
+                resolvePermission(settings, context, catalog.secretTarget(secret, method))
+                  .policy === 'auto',
+            ),
+          );
+        } else if (settings.policy === 'deny' && settings.contexts[context])
           throw new Error('API requests are denied by Evil Settings.');
-        return (await store.list()).map(({ id, name, origin }) => ({ id, name, origin }));
+        return secrets.map(({ id, name, origin }) => ({ id, name, origin }));
       }
       const secret = (await store.list()).find((item) => item.id === id);
       if (!secret)
