@@ -17,7 +17,7 @@ export interface GatewayProvider {
     headers: Readonly<Record<string, string>>;
     body: Uint8Array;
   }): Promise<GatewayIngress | null>;
-  deliver(input: {
+  prepareDelivery(input: {
     installation: string;
     identity: string;
     kind: 'shared' | 'direct';
@@ -26,7 +26,7 @@ export interface GatewayProvider {
     participant: string | null;
     text: string;
     signal: AbortSignal;
-  }): Promise<void>;
+  }): Promise<() => Promise<void | 'not-started'>>;
 }
 
 export interface GatewayRuntime {

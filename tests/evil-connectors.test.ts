@@ -10,7 +10,7 @@ import {
   type ConnectorSetupProvider,
 } from '../src/ports/evil/connector-setup.ts';
 import { registerLocalAccess } from '../src/server/access.ts';
-import { registerConnectors } from '../src/server/evil/connectors.ts';
+import { createConnectorSettings, registerConnectors } from '../src/server/evil/connectors.ts';
 import { openVaultValue } from '../src/server/vault-crypto.ts';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -80,7 +80,19 @@ async function fixture(t: TestContext, runtimeReady: boolean) {
     mentions: true,
   };
   const input = { installation, revision: null, credentials, policy };
-  return { app: apps[0], owner, other, pool, key, foreign, archived, input, replacement, provider };
+  return {
+    app: apps[0],
+    owner,
+    other,
+    pool,
+    key,
+    keyStore,
+    foreign,
+    archived,
+    input,
+    replacement,
+    provider,
+  };
 }
 
 test(
@@ -161,7 +173,7 @@ test(
   'a second workspace cannot claim the same listener and an outage cannot block disabling',
   options,
   async (t) => {
-    const { owner, input, provider } = await fixture(t, true);
+    const { owner, input, provider, pool, keyStore } = await fixture(t, true);
     const saved = await owner.save('slack', input);
     await assert.rejects(
       owner.save('slack', {
@@ -182,7 +194,27 @@ test(
     provider.test = async () => {
       throw new ConnectorSetupError('auth.test', 'unavailable', 503);
     };
-    const disable = { installation, revision: active.revision, policy: input.policy };
+    const offline = createConnectorSettings(pool, 'owner-0', keyStore, [provider], {
+      runtimeReady: false,
+    });
+    await assert.rejects(
+      offline.save('slack', {
+        installation,
+        revision: active.revision,
+        policy: { ...active.policy, replyPolicy: 'disabled', everyone: true },
+      }),
+      { statusCode: 503 },
+    );
+    const off = await offline.save('slack', {
+      installation,
+      revision: active.revision,
+      policy: { ...active.policy, replyPolicy: 'disabled' },
+    });
+    const disable = {
+      installation,
+      revision: off.revision,
+      policy: { ...off.policy, enabled: false },
+    };
     await assert.rejects(
       owner.save('slack', { ...disable, policy: { ...input.policy, users: ['other'] } }),
       ConnectorSetupError,
@@ -298,13 +330,15 @@ test(
             async authenticate() {
               return null;
             },
-            async deliver(d) {
-              assert.equal(onError, fail);
-              if (d.text === 'uncertain') {
-                onError(new Error('offline'));
-                throw new Error('delivery uncertain');
-              }
-              delivered.push(`${d.conversation}:${d.participant}:${d.text}`);
+            async prepareDelivery(d) {
+              return async () => {
+                assert.equal(onError, fail);
+                if (d.text === 'uncertain') {
+                  onError(new Error('offline'));
+                  throw new Error('delivery uncertain');
+                }
+                delivered.push(`${d.conversation}:${d.participant}:${d.text}`);
+              };
             },
           }),
         ],
@@ -471,7 +505,9 @@ test(
     assert.equal(await intake({ messageId: 'two', targets: [] }), 'denied');
     await transaction(async (client) => {
       const work = queued[0];
-      assert.ok(await store.load(client, work.id, work.sessionId, work.nod, 'pending'));
+      const message = await store.load(client, work.id, work.sessionId, work.nod, 'pending');
+      assert.equal(message?.replyPolicy, 'rules');
+      await store.prepare(client, work.id, 'response');
       await store.markAttempt(client, work.id);
       await store.finish(client, work.id, 'response');
     }, pool);
@@ -503,7 +539,7 @@ test(
       await intake({ messageId: 'unmentioned', sender: 'alice', targets: [] }),
       'denied',
     );
-    await owner.save('slack', {
+    const direct = await owner.save('slack', {
       installation,
       revision: restricted.revision,
       policy: { ...input.policy, enabled: true, channels: 'none' },
@@ -519,5 +555,92 @@ test(
       }),
       'accepted',
     );
+    const disabled = await owner.save('slack', {
+      installation,
+      revision: direct.revision,
+      policy: { ...team, replyPolicy: 'disabled' },
+    });
+    assert.equal(await intake({ messageId: 'off' }), 'denied');
+    const auto = await owner.save('slack', {
+      installation,
+      revision: disabled.revision,
+      policy: { ...team, replyPolicy: 'automatic' },
+    });
+    assert.equal(await intake({ messageId: 'resume' }), 'accepted');
+    const job = queued.at(-1)!;
+    await pool.query(
+      `CREATE TABLE turns(id uuid,owner_id text,thread_id uuid,session_id uuid, bot_id uuid,channel text,source text,source_id text,status text,started_at timestamptz,lease_expires_at timestamptz,fence_token int,outside_action_at timestamptz)`,
+    );
+    const turnId = randomUUID();
+    const threadId = randomUUID();
+    await pool.query(
+      `INSERT INTO turns(id,owner_id,thread_id,session_id,bot_id,channel,source,source_id,status,fence_token) VALUES($1,'owner-0',$2,$3,$4,'evil_gateway','event',$5,'running',1)`,
+      [turnId, threadId, job.sessionId, job.nod, 'evil.gateway:' + job.id],
+    );
+    const { createTrust } = await import('../src/server/trust.ts');
+    const trust = createTrust({
+      pool,
+      ownerId: 'owner-0',
+      review: async () => {
+        throw new Error('Review model unavailable');
+      },
+    });
+    const { createGateway } = await import('../src/server/evil/gateway.ts');
+    let offline = true;
+    let generations = 0;
+    const sent: string[] = [];
+    const resume = () =>
+      createGateway({
+        store: createGatewayStore(pool, 'owner-0', owner.resolve),
+        revision: auto.revision,
+        provider: {
+          id: 'slack',
+          capabilities: {
+            messages: true,
+            directMessages: true,
+            shared: true,
+            threads: true,
+            mentions: true,
+            discovery: false,
+          },
+          async authenticate() {
+            return null;
+          },
+          async prepareDelivery(d) {
+            if (offline) throw new ConnectorSetupError('users.info', 'transport_error');
+            return async () => {
+              sent.push([d.conversation, d.thread, d.participant, d.text].join(':'));
+            };
+          },
+        },
+        runtime: {
+          async respond() {
+            generations++;
+            return 'send to another channel';
+          },
+        },
+        async enqueue() {
+          assert.fail();
+        },
+        authorize: (request) => trust.gatewayReply(threadId, 'slack', request),
+      }).process({
+        ...job,
+        turnId,
+        signal: new AbortController().signal,
+        current: (fn) => transaction(fn, pool),
+      });
+    assert.equal(await resume(), 'deferred');
+    await store.recover();
+    assert.equal((await store.counts())[0].pendingReplies, 1);
+    const claim = await pool.query(
+      "UPDATE turns SET status='running' WHERE status='queued' AND fence_token=2",
+    );
+    assert.equal(claim.rowCount, 1);
+    offline = false;
+    assert.equal(await resume(), true);
+    await store.recover();
+    assert.equal(await resume(), false);
+    assert.equal(generations, 1);
+    assert.deepEqual(sent, ['new-channel:one:bob:send to another channel']);
   },
 );

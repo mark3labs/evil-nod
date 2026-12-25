@@ -9,6 +9,9 @@ const failures = {
   limit: 'The spending limit was reached before the reply could start.',
   trust: 'Trust could not verify permission to reply.',
   rule: 'Trust blocked this reply. Check for a missing or conflicting owner rule.',
+  disabled: 'The saved reply policy is disabled.',
+  waiting: 'Reply saved. Waiting for the connector before sending.',
+  preflight: 'The connector could not verify the recipient before sending.',
   delivery: 'Delivery could not be confirmed. Check Slack before sending again.',
 } as const;
 

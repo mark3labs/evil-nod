@@ -192,6 +192,43 @@ test('Slack reads send bearer-authenticated form fields and preserve pagination 
   }
 });
 
+test('Slack resumes a stored reply after socket startup without a new inbound event', async (t) => {
+  t.mock.method(SocketModeClient.prototype, 'start', async () => ({ ok: true }));
+  t.mock.method(SlackWebApi.prototype, 'identity', async () => identity);
+  t.mock.method(SlackWebApi.prototype, 'user', async () => ({ bot: false }));
+  t.mock.method(SlackWebApi.prototype, 'conversation', async () => {});
+  const post = t.mock.method(SlackWebApi.prototype, 'call', async () => ({ ok: true }));
+  const adapter = new SlackAdapter({
+    botToken: 'synthetic',
+    appToken: 'synthetic-app-' + identity.app,
+    onIngress: async () => assert.fail(),
+  });
+  await adapter.start();
+  t.after(() => adapter.stop());
+  const input = {
+    installation: identity.team + ':' + identity.app,
+    identity: identity.user,
+    kind: 'shared' as const,
+    conversation: 'C1',
+    thread: '123.000001',
+    participant: 'U1',
+    text: 'hello',
+    signal: new AbortController().signal,
+  };
+  await assert.rejects(adapter.prepareDelivery({ ...input, identity: 'other' }), {
+    code: 'binding_mismatch',
+  });
+  const send = await adapter.prepareDelivery(input);
+  assert.equal(post.mock.callCount(), 0);
+  await send();
+  assert.equal(post.mock.callCount(), 1);
+  assert.equal(post.mock.calls[0].arguments[0], 'chat.postMessage');
+  const pending = await adapter.prepareDelivery(input);
+  await adapter.stop();
+  assert.equal(await pending(), 'not-started');
+  assert.equal(post.mock.callCount(), 1);
+});
+
 test('Slack stop invalidates startup while identity is pending', async (t) => {
   const start = t.mock.method(SocketModeClient.prototype, 'start', async () => ({ ok: true }));
   t.mock.method(SlackWebApi.prototype, 'identity', async () => identity);

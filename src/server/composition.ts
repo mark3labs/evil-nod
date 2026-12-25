@@ -2624,6 +2624,7 @@ async function initializeApplication(
     });
     await procedureCurator.start();
     startThreadConsumers = startThreadWorkers.bind(undefined, {
+      recoverGateway: async () => gateway?.recover(),
       runGatewayTurn: async (turn, signal, current) => {
         if (!gateway) return false;
         return ledger.withTurn(turn.id, () => gateway!.run(turn, signal, current));
@@ -3691,6 +3692,7 @@ async function initializeApplication(
     [new SlackSetupProvider()],
     {
       runtimeReady,
+      replyCounts: async () => gateway?.counts(),
       status: (provider, installation, revision) =>
         gateway?.status(provider, installation, revision),
     },
@@ -3738,18 +3740,7 @@ async function initializeApplication(
           background: true,
         });
       },
-      authorize: async (threadId, provider, { turnId, nod, delivery, channelAccess }) => {
-        const { signal, ...destination } = delivery;
-        const verdict = await trust.check(
-          { threadId, turnId, chat: nod },
-          'EVIL_GATEWAY_SEND_REPLY',
-          { provider, botId: nod, channelAccess, ...destination },
-          signal,
-        );
-        if (verdict.confirm || verdict.basis.kind !== 'rule') return false;
-        return (client) =>
-          validateInstructionRevision(client, ownerId, verdict.instructionRevision);
-      },
+      authorize: trust.gatewayReply,
     });
   localFiles.registerRoutes(app);
   computerUse.registerRoutes(app);

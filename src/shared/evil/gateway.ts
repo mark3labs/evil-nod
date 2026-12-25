@@ -1,3 +1,4 @@
+import type { ConnectorPolicy } from './connectors.ts';
 import { z } from 'zod';
 
 const id = z.string().min(1).max(512);
@@ -22,6 +23,7 @@ export type GatewayBinding = {
   generation: string;
   revision: string;
   enabled: boolean;
+  replyPolicy?: ConnectorPolicy['replyPolicy'];
   directMessages?: boolean;
   strictMentions?: boolean;
   allJoined?: boolean;
