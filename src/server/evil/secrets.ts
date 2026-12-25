@@ -118,7 +118,7 @@ export async function createApiSecrets(
   }
 
   async function save(data: z.infer<typeof fields> | (z.infer<typeof edit> & { id: string })) {
-    const id = 'id' in data ? data.id : undefined;
+    const id = 'id' in data ? data.id.toLowerCase() : undefined;
     const { name, origin, header, bearer } = data;
     if (bearer && header.toLowerCase() !== 'authorization')
       throw failure('Bearer requires Authorization.');

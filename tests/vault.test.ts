@@ -3497,7 +3497,11 @@ test(
         { statusCode: 409 },
       );
       const update = (changes: object) =>
-        app.inject({ method: 'PUT', url, payload: { ...apiSettings, version, ...changes } });
+        app.inject({
+          method: 'PUT',
+          url: apiPath + '/' + id.toUpperCase(),
+          payload: { ...apiSettings, version, ...changes },
+        });
       assert.equal((await update({ origin: 'https://elsewhere.example.test' })).statusCode, 400);
       assert.equal((await update({ header: 'X-Auth-Token', bearer: false })).statusCode, 400);
       const updates = await Promise.all([update({ name: 'New' }), update({ name: 'Renamed' })]);

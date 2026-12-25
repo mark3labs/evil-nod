@@ -14,6 +14,7 @@ import test, { type TestContext } from 'node:test';
 import pg from 'pg';
 import { z } from 'zod';
 import { createElement } from 'react';
+import Markdown from 'react-markdown';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MemoryCurator } from '../src/ports/memory-curator.ts';
 import type { AgentToolResult, AgentSessionOptions } from '../src/ports/agent.ts';
@@ -6976,11 +6977,17 @@ export const approvalCases = inParts(
         });
         assert.equal(saved.statusCode, 200);
         const [{ id, version }] = (await request('GET', endpoint)).json().secrets;
-        for (const path of ['/reports?limit=1', '/other']) {
+        const target = '/reports?q=<b>urgent</b>**test**[link](url)``';
+        for (const path of [target, '/other']) {
           const held = await propose('get', { id, path }, 'secret_request');
           const [card] = await approvalsFor(held);
           assert.equal(card?.status, 'pending', JSON.stringify(results.get(held)));
-          assert.ok((await confirmationFor(card)).includes(origin + path));
+          const question = await confirmationFor(card);
+          assert.ok(question.includes(origin + path));
+          const rendered = renderToStaticMarkup(createElement(Markdown, {}, question));
+          assert.ok(
+            rendered.includes(origin + path.replaceAll('<', '&lt;').replaceAll('>', '&gt;')),
+          );
           assert.ok(!JSON.stringify(card).includes(syntheticValue));
           if (path === '/other')
             assert.equal(
@@ -6999,7 +7006,7 @@ export const approvalCases = inParts(
           const [done] = await approvalsFor(held);
           assert.equal(done.status, path === '/other' ? 'expired' : 'completed');
           assert.ok(!JSON.stringify(done).includes(syntheticValue));
-          assert.deepEqual(secretCalls, [origin + '/reports?limit=1']);
+          assert.deepEqual(secretCalls, [origin + target]);
         }
       });
       await inPart(

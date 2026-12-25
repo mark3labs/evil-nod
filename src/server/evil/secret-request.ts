@@ -9,6 +9,11 @@ import type { createApiSecrets } from './secrets.ts';
 
 export const secretAction = 'NOD_secret_request';
 
+function literal(text: string) {
+  const fence = '`'.repeat(1 + Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length)));
+  return fence + ' ' + text + ' ' + fence;
+}
+
 export function secretRequests(
   pool: Pool,
   ownerId: string,
@@ -55,10 +60,9 @@ export function secretRequests(
             action: 'Send GET',
             question:
               'Send GET ' +
-              secret.origin +
-              path +
+              literal(secret.origin + path) +
               ' with the saved API secret ' +
-              JSON.stringify(secret.name) +
+              literal(JSON.stringify(secret.name)) +
               ' in ' +
               secret.header +
               '? The response will be shared with the model.',
