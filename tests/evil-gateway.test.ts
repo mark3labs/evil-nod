@@ -64,8 +64,10 @@ test(
         async authenticate() {
           return event;
         },
-        async deliver({ text }) {
-          deliveries.push(text);
+        async prepareDelivery({ text }) {
+          return async () => {
+            deliveries.push(text);
+          };
         },
       };
       const gateway = createGateway({
@@ -157,7 +159,7 @@ test(
       event = { ...event, messageId: 'four' };
       assert.equal(await gateway.ingress(input), 'accepted');
       revoke = false;
-      provider.deliver = async () => {
+      provider.prepareDelivery = async () => async () => {
         throw new Error('uncertain');
       };
       await assert.rejects(run(queued[3]), /uncertain/);

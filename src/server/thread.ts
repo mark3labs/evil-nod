@@ -314,6 +314,7 @@ type ConfirmAction = {
 };
 
 export interface ThreadDependencies {
+  recoverGateway?: () => Promise<void>;
   runGatewayTurn?: (
     turn: {
       id: string;
@@ -325,7 +326,7 @@ export interface ThreadDependencies {
     },
     signal: AbortSignal,
     current: <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | 'deferred'>;
   proactivity?: (turn: TurnRef, signal: AbortSignal) => Promise<RuntimeContext['proactivity']>;
   analytics?: CaptureAnalytics;
   currentModel?: () => { provider: string; name: string; configured: boolean };
@@ -2181,6 +2182,7 @@ function failAtLimit(turnId: string, monthlyUsd?: number) {
 }
 
 export async function startThreadWorkers(dependencies: ThreadDependencies) {
+  await dependencies.recoverGateway?.();
   const stranded = await pool.query(
     "SELECT id,source_id FROM turns WHERE owner_id=$1 AND status='running'",
     [ownerId],
@@ -3078,6 +3080,17 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
           signal,
           current,
         );
+        if (succeeded === 'deferred') {
+          const resumeAt = new Date(Date.now() + 15000);
+          await current(async (client) => {
+            await client.query(
+              "UPDATE turns SET status='queued',started_at=NULL,lease_expires_at=NULL,fence_token=fence_token+1,start_after=$3 WHERE id=$1 AND owner_id=$2",
+              [turnId, ownerId, resumeAt],
+            );
+            await sendDrain(client, threadId, resumeAt);
+          });
+          return;
+        }
         await current((client) =>
           finishTurn(
             client,

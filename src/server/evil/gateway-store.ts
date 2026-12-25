@@ -17,10 +17,11 @@ type Message = {
   event: GatewayIngress;
   generation: string;
   revision: string;
+  reply: string | null;
 };
 
 function allowed(binding: GatewayBinding, event: GatewayIngress) {
-  if (!binding.enabled) return false;
+  if (!binding.enabled || binding.replyPolicy === 'disabled') return false;
   const listed = binding.users.includes(event.sender);
   if (event.kind === 'direct') return binding.directMessages === true && listed;
   if (!listed && !binding.everyone) return false;
@@ -48,7 +49,7 @@ export function createGatewayStore(
   ) {
     if (resolve) return resolve(client, provider, installation, identity);
     const result = await client.query<GatewayBinding>(
-      `SELECT provider,installation,identity,nod,generation,enabled,users,conversations,revision
+      `SELECT provider,installation,identity,nod,generation,enabled,users,conversations,revision,reply_policy AS "replyPolicy"
        FROM evil_gateway_bindings WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND identity=$4 FOR SHARE`,
       [owner, provider, installation, identity],
     );
@@ -70,7 +71,8 @@ export function createGatewayStore(
         nod uuid NOT NULL, generation uuid NOT NULL, enabled boolean NOT NULL, users text[] NOT NULL,
         conversations text[] NOT NULL, revision uuid NOT NULL,
         PRIMARY KEY(owner_id,provider,installation,identity)
-      ); CREATE TABLE IF NOT EXISTS evil_gateway_sessions (
+      ); ALTER TABLE evil_gateway_bindings ADD COLUMN IF NOT EXISTS reply_policy text NOT NULL DEFAULT 'rules' CHECK(reply_policy IN ('rules','automatic','disabled'));
+      CREATE TABLE IF NOT EXISTS evil_gateway_sessions (
         owner_id text NOT NULL, scope text NOT NULL, id uuid NOT NULL,
         PRIMARY KEY(owner_id,scope), UNIQUE(owner_id,id)
       ); CREATE TABLE IF NOT EXISTS evil_gateway_messages (
@@ -79,7 +81,10 @@ export function createGatewayStore(
         message_id text NOT NULL, generation uuid NOT NULL, revision uuid NOT NULL, event jsonb NOT NULL,
         status text NOT NULL CHECK(status IN ('pending','attempting','delivered')),
         PRIMARY KEY(owner_id,id), UNIQUE(owner_id,provider,installation,identity,conversation,message_id)
-      ); CREATE TABLE IF NOT EXISTS evil_gateway_transcript (
+      ); ALTER TABLE evil_gateway_messages ADD COLUMN IF NOT EXISTS reply text;
+      ALTER TABLE evil_gateway_messages ADD COLUMN IF NOT EXISTS blocked boolean NOT NULL DEFAULT false;
+      CREATE INDEX IF NOT EXISTS evil_gateway_outbox ON evil_gateway_messages(owner_id,provider,installation,identity) WHERE status <> 'delivered';
+      CREATE TABLE IF NOT EXISTS evil_gateway_transcript (
         owner_id text NOT NULL, session_id uuid NOT NULL, message_id uuid NOT NULL,
         role text NOT NULL CHECK(role IN ('external','assistant')), text text NOT NULL,
         sequence bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY(owner_id,sequence),
@@ -87,6 +92,35 @@ export function createGatewayStore(
       ); CREATE INDEX IF NOT EXISTS evil_gateway_transcript_session ON evil_gateway_transcript(owner_id,session_id,sequence)`);
     },
 
+    async recover() {
+      await pool.query(
+        `UPDATE turns t SET status='queued', started_at=NULL, lease_expires_at=NULL, fence_token=fence_token+1
+         FROM evil_gateway_messages m WHERE t.owner_id=$1 AND m.owner_id=t.owner_id
+         AND t.source='event' AND t.channel='evil_gateway' AND t.source_id='evil.gateway:'||m.id::text
+         AND t.session_id=m.session_id AND t.bot_id=m.nod AND t.status='running'
+         AND m.status='pending' AND m.reply IS NOT NULL AND NOT m.blocked`,
+        [owner],
+      );
+    },
+    async counts() {
+      const result = await pool.query<{
+        provider: string;
+        installation: string;
+        identity: string;
+        pendingReplies: number;
+        uncertainReplies: number;
+        blockedReplies: number;
+      }>(
+        `SELECT m.provider,m.installation,m.identity,
+         count(*) FILTER(WHERE m.reply IS NOT NULL AND t.status IN ('running','queued'))::int AS "pendingReplies",
+         count(*) FILTER(WHERE m.status='attempting' AND t.status IS DISTINCT FROM 'running')::int AS "uncertainReplies",
+         count(*) FILTER(WHERE m.blocked OR (m.reply IS NOT NULL AND t.status NOT IN ('running','queued')))::int AS "blockedReplies"
+         FROM evil_gateway_messages m LEFT JOIN turns t ON t.owner_id=m.owner_id AND t.source_id='evil.gateway:'||m.id::text
+         WHERE m.owner_id=$1 AND m.status<>'delivered' GROUP BY m.provider,m.installation,m.identity`,
+        [owner],
+      );
+      return result.rows;
+    },
     async putBinding(
       input: Omit<GatewayBinding, 'generation' | 'revision'>,
     ): Promise<GatewayBinding> {
@@ -110,11 +144,11 @@ export function createGatewayStore(
         if (!(await active(client, input.nod)))
           throw new Error('Gateway binding requires an active bot belonging to this owner.');
         await client.query(
-          `INSERT INTO evil_gateway_bindings(owner_id,provider,installation,identity,nod,generation,enabled,users,conversations,revision)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+          `INSERT INTO evil_gateway_bindings(owner_id,provider,installation,identity,nod,generation,enabled,users,conversations,revision,reply_policy)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
            ON CONFLICT(owner_id,provider,installation,identity) DO UPDATE SET
            nod=excluded.nod,generation=excluded.generation,enabled=excluded.enabled,users=excluded.users,
-           conversations=excluded.conversations,revision=excluded.revision`,
+           conversations=excluded.conversations,revision=excluded.revision,reply_policy=excluded.reply_policy`,
           [
             owner,
             input.provider,
@@ -126,6 +160,7 @@ export function createGatewayStore(
             input.users,
             input.conversations,
             result.revision,
+            input.replyPolicy ?? 'rules',
           ],
         );
         return result;
@@ -237,8 +272,8 @@ export function createGatewayStore(
         JSON.stringify([owner, sessionId]),
       ]);
       const result = await client.query<Message>(
-        `SELECT id,session_id AS "sessionId",nod,provider,event,generation,revision FROM evil_gateway_messages
-         WHERE owner_id=$1 AND id=$2 AND session_id=$3 AND nod=$4 AND status=$5 FOR UPDATE`,
+        `SELECT id,session_id AS "sessionId",nod,provider,event,generation,revision,reply FROM evil_gateway_messages
+         WHERE owner_id=$1 AND id=$2 AND session_id=$3 AND nod=$4 AND status=$5 AND NOT blocked FOR UPDATE`,
         [owner, id, sessionId, nod, status],
       );
       const message = result.rows[0];
@@ -268,6 +303,8 @@ export function createGatewayStore(
         nod,
         provider: message.provider,
         revision: message.revision,
+        reply: message.reply,
+        replyPolicy: current.replyPolicy ?? 'rules',
         event: message.event,
         channelAccess:
           message.event.kind === 'shared'
@@ -285,9 +322,22 @@ export function createGatewayStore(
       };
     },
 
+    async prepare(client: PoolClient, id: string, text: string) {
+      const result = await client.query(
+        "UPDATE evil_gateway_messages SET reply=$3 WHERE owner_id=$1 AND id=$2 AND status='pending' AND reply IS NULL AND NOT blocked",
+        [owner, id, text],
+      );
+      return result.rowCount === 1;
+    },
+    async block(client: PoolClient, id: string) {
+      await client.query(
+        "UPDATE evil_gateway_messages SET blocked=true,reply=NULL WHERE owner_id=$1 AND id=$2 AND status='pending' AND reply IS NOT NULL",
+        [owner, id],
+      );
+    },
     async markAttempt(client: PoolClient, id: string) {
       const result = await client.query(
-        "UPDATE evil_gateway_messages SET status='attempting' WHERE owner_id=$1 AND id=$2 AND status='pending'",
+        "UPDATE evil_gateway_messages SET status='attempting',reply=NULL WHERE owner_id=$1 AND id=$2 AND status='pending' AND reply IS NOT NULL AND NOT blocked",
         [owner, id],
       );
       return result.rowCount === 1;

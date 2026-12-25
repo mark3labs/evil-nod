@@ -6,7 +6,6 @@ import Select from '../ui/select';
 import { SettingRow } from '../ui/setting-row';
 import { Button, Field, Input, Loading, Notice } from '../ui/ui';
 import { SlackManifest } from './slack-manifest';
-import { SlackRule } from './slack-rule';
 import './connectors.css';
 
 const path = '/api/evil/connectors';
@@ -131,7 +130,7 @@ function timestamp(ms?: number) {
 }
 
 function SlackStatus({ item }: { item: ConnectorSummary }) {
-  const { activity } = item;
+  const { activity, pendingReplies, uncertainReplies, blockedReplies } = item;
   return (
     <div className="evil-slack-panel">
       <div className="evil-slack-heading">
@@ -160,6 +159,33 @@ function SlackStatus({ item }: { item: ConnectorSummary }) {
           </div>
         </dl>
       )}
+      {(pendingReplies !== undefined ||
+        uncertainReplies !== undefined ||
+        blockedReplies !== undefined) && (
+        <dl className="evil-slack-activity">
+          <div>
+            <dt>Pending replies</dt>
+            <dd>{pendingReplies ?? '—'}</dd>
+          </div>
+          <div>
+            <dt>Uncertain replies</dt>
+            <dd>{uncertainReplies ?? '—'}</dd>
+          </div>
+          <div>
+            <dt>Blocked replies</dt>
+            <dd>{blockedReplies ?? '—'}</dd>
+          </div>
+        </dl>
+      )}
+      {!!uncertainReplies && (
+        <Notice>Delivery is uncertain. Check Slack before asking again to avoid duplicates.</Notice>
+      )}
+      {!!blockedReplies && (
+        <Notice kind="info">
+          Check the saved reply policy, access settings and Slack membership
+          {(item.policy.replyPolicy ?? 'rules') === 'rules' && ', and review your owner rules'}.
+        </Notice>
+      )}
       {item.unavailableReason && <Notice>{redact(item.unavailableReason)}</Notice>}
       {(activity?.failure || activity?.failedAt !== undefined) && (
         <Notice>
@@ -173,6 +199,7 @@ function SlackStatus({ item }: { item: ConnectorSummary }) {
 
 const emptyPolicy: ConnectorPolicy = {
   botId: '',
+  replyPolicy: 'automatic',
   enabled: false,
   mentions: true,
   directMessages: false,
@@ -200,6 +227,7 @@ function Installation({
     selectMembers?: boolean;
   }>();
   const policy = draft?.policy ?? item?.policy ?? emptyPolicy;
+  const replyPolicy = policy.replyPolicy ?? 'rules';
   const members = draft?.members ?? policy.users.join(', ');
   const stale = !!draft && draft.base !== item?.revision;
   const scope =
@@ -281,15 +309,6 @@ function Installation({
           : 'New Slack workspace'}
       </h3>
       {item && <SlackStatus item={item} />}
-      {item?.verifiedOwner &&
-        mode === 'settings' &&
-        (draft ? (
-          <Notice kind="info">
-            Save or discard access changes before reviewing the reply rule.
-          </Notice>
-        ) : (
-          <SlackRule item={item} />
-        ))}
       {changed && (
         <Notice>Workspace settings changed. Cancel and review them before continuing.</Notice>
       )}
@@ -652,8 +671,32 @@ function Installation({
             </Field>
           )}
           <SettingRow
+            label="Reply policy"
+            description={
+              replyPolicy === 'automatic'
+                ? 'Reply only in the same Slack thread or DM. Written owner rules are not checked.'
+                : replyPolicy === 'rules'
+                  ? 'Only reply when a matching owner rule allows it. Manage rules in your private Nod chat.'
+                  : 'Never send replies, even when the connector is enabled.'
+            }
+          >
+            <Select
+              aria-label="Reply policy"
+              disabled={busy}
+              options={
+                [
+                  { value: 'automatic', label: 'Automatic (recommended)' },
+                  { value: 'rules', label: 'Owner rules' },
+                  { value: 'disabled', label: 'Disabled' },
+                ] as const
+              }
+              value={replyPolicy}
+              onValueChange={(replyPolicy) => setPolicy({ ...policy, replyPolicy })}
+            />
+          </SettingRow>
+          <SettingRow
             label="Enabled"
-            description="Replies also require an owner rule. Saving resets conversation histories and cancels pending owner codes."
+            description="Saving resets conversation histories and cancels pending replies and owner codes."
           >
             <Switch
               aria-label="Enabled"

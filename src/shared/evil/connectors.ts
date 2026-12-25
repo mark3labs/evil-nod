@@ -3,6 +3,7 @@ const id = z.string().min(1).max(512);
 export const connectorPolicy = z.strictObject({
   botId: z.uuid(),
   enabled: z.boolean(),
+  replyPolicy: z.enum(['automatic', 'rules', 'disabled']).optional(),
   conversations: z.array(id).max(500),
   users: z.array(id).max(500),
   directMessages: z.boolean(),
@@ -21,6 +22,9 @@ export type ConnectorActivity = {
 };
 export type ConnectorSummary = {
   activity?: ConnectorActivity;
+  pendingReplies?: number;
+  uncertainReplies?: number;
+  blockedReplies?: number;
   provider: string;
   installation: string;
   identity: string | null;

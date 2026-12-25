@@ -1,7 +1,8 @@
 import { permissionBypass, allowedPolicy } from './evil/grant-review.ts';
 import type { AppPermission } from './evil/review.ts';
 import { logFailure } from './failure-log.ts';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
+import type { GatewayAuthorization } from './evil/gateway.ts';
 import type { DecisionModel, DecisionQuestion, ModelReview } from '../ports/decisions.ts';
 import { withTurnLock, type TurnRef } from './thread.ts';
 import { turnOrigin, type ApprovalRepeat } from './approvals.ts';
@@ -17,6 +18,7 @@ import {
   ownerChatRevision,
   recentOwnerWords,
   validateSavedInstructions,
+  validateInstructionRevision,
   validateScheduledInstructions,
   instructionMessages,
   type InstructionChange,
@@ -598,5 +600,41 @@ export function createTrust(options: {
     );
   }
 
-  return { check, readOnly, answer, classifyRetiredReply, classifyRepeatedAction, inNod };
+  async function gatewayReply(
+    threadId: string,
+    provider: string,
+    { turnId, nod, id, replyPolicy, delivery, channelAccess }: GatewayAuthorization,
+  ) {
+    const { signal, ...destination } = delivery;
+    signal.throwIfAborted();
+    if (replyPolicy === 'rules') {
+      const verdict = await check(
+        { threadId, turnId, chat: nod },
+        'EVIL_GATEWAY_SEND_REPLY',
+        { provider, botId: nod, channelAccess, ...destination },
+        signal,
+      );
+      if (verdict.confirm || verdict.basis.kind !== 'rule') return false as const;
+      return (client: PoolClient) =>
+        validateInstructionRevision(client, ownerId, verdict.instructionRevision);
+    }
+    if (replyPolicy !== 'automatic') return false as const;
+    return async (client: PoolClient) => {
+      signal.throwIfAborted();
+      const result = await client.query(
+        `UPDATE turns SET outside_action_at=COALESCE(outside_action_at,now()) WHERE owner_id=$1 AND id=$2 AND thread_id=$3 AND bot_id=$4 AND source='event' AND source_id=$5 AND channel='evil_gateway' AND status='running'`,
+        [ownerId, turnId, threadId, nod, 'evil.gateway:' + id],
+      );
+      if (!result.rowCount) throw new Error('The active turn does not match the gateway reply.');
+    };
+  }
+  return {
+    check,
+    gatewayReply,
+    readOnly,
+    answer,
+    classifyRetiredReply,
+    classifyRepeatedAction,
+    inNod,
+  };
 }

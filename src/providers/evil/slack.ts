@@ -328,6 +328,7 @@ export class SlackAdapter implements GatewayProvider {
       await socket.start();
       if (this.socket !== socket) throw new SlackError('start', 'stopped');
       this.running = true;
+      this.verified = this.options.appToken.split('-')[2] === identity.app;
     } catch {
       if (this.socket === socket) this.socket = null;
       await socket.disconnect().catch(() => {});
@@ -383,7 +384,7 @@ export class SlackAdapter implements GatewayProvider {
     await this.options.onIngress(event);
     await ack();
   }
-  async deliver(input: Parameters<GatewayProvider['deliver']>[0]): Promise<void> {
+  async prepareDelivery(input: Parameters<GatewayProvider['prepareDelivery']>[0]) {
     const identity = this.currentIdentity;
     if (
       !this.running ||
@@ -413,19 +414,24 @@ export class SlackAdapter implements GatewayProvider {
       input.signal,
     );
     if (!this.running || !this.verified) throw new SlackError('delivery', 'not_running');
-    await this.api.call(
-      'chat.postMessage',
-      {
-        channel: input.conversation,
-        ...(input.thread ? { thread_ts: input.thread } : {}),
-        text: input.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
-        mrkdwn: false,
-        unfurl_links: false,
-        unfurl_media: false,
-        parse: 'none',
-      },
-      input.signal,
-    );
+    return async () => {
+      input.signal.throwIfAborted();
+      if (!this.running || !this.verified || this.currentIdentity !== identity)
+        throw new SlackError('delivery', 'not_running');
+      await this.api.call(
+        'chat.postMessage',
+        {
+          channel: input.conversation,
+          ...(input.thread ? { thread_ts: input.thread } : {}),
+          text: input.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+          mrkdwn: false,
+          unfurl_links: false,
+          unfurl_media: false,
+          parse: 'none',
+        },
+        input.signal,
+      );
+    };
   }
 }
 

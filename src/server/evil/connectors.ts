@@ -41,6 +41,20 @@ const failure = (message: string, statusCode: number) =>
   Object.assign(new Error(message), { statusCode });
 type RuntimeOptions = {
   runtimeReady?: boolean;
+  replyCounts?(): Promise<
+    | Array<
+        Pick<
+          ConnectorSummary,
+          | 'provider'
+          | 'installation'
+          | 'identity'
+          | 'pendingReplies'
+          | 'uncertainReplies'
+          | 'blockedReplies'
+        >
+      >
+    | undefined
+  >;
   status?(provider: string, installation: string, revision: string): ConnectorActivity | undefined;
 };
 export function createConnectorSettings(
@@ -120,6 +134,7 @@ export function createConnectorSettings(
         generation: row.revision,
         revision: row.revision,
         enabled: policy.enabled,
+        replyPolicy: policy.replyPolicy ?? 'rules',
         users: [row.verified_owner, ...policy.users],
         conversations: policy.conversations,
         directMessages: policy.directMessages,
@@ -146,12 +161,28 @@ export function createConnectorSettings(
         FOREIGN KEY(owner_id,provider,installation) REFERENCES evil_gateway_installations(owner_id,provider,installation) ON DELETE CASCADE
       )`);
     },
-    async list() {
+    async list(diagnostics = false) {
       const result = await pool.query<Row>(
         'SELECT provider,installation,identity,revision,policy,ciphertext,verified_owner FROM evil_gateway_installations WHERE owner_id=$1 ORDER BY provider,installation',
         [owner],
       );
-      return result.rows.map(summary);
+      const counts = diagnostics && (await options.replyCounts?.());
+      return result.rows.map((row) => {
+        const item = summary(row);
+        if (!counts) return item;
+        const count = counts.find(
+          (c) =>
+            c.provider === item.provider &&
+            c.installation === item.installation &&
+            c.identity === item.identity,
+        );
+        return {
+          ...item,
+          pendingReplies: count?.pendingReplies ?? 0,
+          uncertainReplies: count?.uncertainReplies ?? 0,
+          blockedReplies: count?.blockedReplies ?? 0,
+        };
+      });
     },
     async save(provider: string, input: z.infer<typeof save>) {
       const value = save.parse(input);
@@ -171,9 +202,14 @@ export function createConnectorSettings(
       const old = value.revision === null ? null : await read(provider, value.installation);
       if (old && old.revision !== value.revision)
         throw failure('Connector changed. Reload before saving.', 409);
-      if (old && !value.credentials && !value.policy.enabled) {
+      if (
+        old &&
+        !value.credentials &&
+        (!value.policy.enabled || value.policy.replyPolicy === 'disabled')
+      ) {
         const disabled = await pool.query<Row>(
-          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND policy=($5::jsonb || '{"enabled":true}'::jsonb) RETURNING provider,installation,identity,revision,policy,verified_owner`,
+          `UPDATE evil_gateway_installations SET policy=$5,revision=$6 WHERE owner_id=$1 AND provider=$2 AND installation=$3 AND revision=$4 AND (policy=($5::jsonb || '{"enabled":true}'::jsonb)
+            OR ($5::jsonb->>'replyPolicy'='disabled' AND policy-'replyPolicy'=$5::jsonb-'replyPolicy')) RETURNING provider,installation,identity,revision,policy,verified_owner`,
           [
             owner,
             provider,
@@ -396,7 +432,7 @@ export async function registerConnectors(
             [owner],
           )
         ).rows,
-        installations: await store.list(),
+        installations: await store.list(true),
         available: options.runtimeReady === true,
         unavailableReason: options.runtimeReady ? null : unavailableReason,
       };

@@ -96,6 +96,11 @@ export async function createGatewayManager(options: {
                   return;
                 }
                 if (!item.policy.enabled || !item.verifiedOwner) return;
+                if (item.policy.replyPolicy === 'disabled') {
+                  if (event.kind === 'direct' || event.targets.includes(event.identity))
+                    failure(entry, new GatewayError('disabled').message);
+                  return;
+                }
                 const result = await gateway.accept(event);
                 if (
                   result !== 'accepted' &&
@@ -168,19 +173,22 @@ export async function createGatewayManager(options: {
     }
   }
   const run: NonNullable<ThreadDependencies['runGatewayTurn']> = async (turn, signal, current) => {
-    if (!turn.botId || closed) return false;
+    if (!turn.botId) return false;
     const id = turn.sourceId.slice('evil.gateway:'.length);
     const nod = turn.botId;
-    while (!closed) {
+    while (true) {
       signal.throwIfAborted();
       const work = await current((client) =>
         store.load(client, id, turn.sessionId, nod, 'pending'),
       );
-      if (!work || closed || !options.factories.has(work.provider)) return false;
+      if (!work || !options.factories.has(work.provider)) return false;
+      if (closed) return work.reply !== null ? 'deferred' : false;
       const route = key(work.provider, work.event.installation);
       const entry = entries.get(route);
-      if (entry && entry.revision !== work.revision) return false;
+      if (entry && entry.revision !== work.revision)
+        return work.reply !== null ? 'deferred' : false;
       if (!entry?.activity.connected || !entry.listener || entry.error) {
+        if (work.reply !== null) return 'deferred';
         await once(changes, 'change', { signal });
         continue;
       }
@@ -189,6 +197,8 @@ export async function createGatewayManager(options: {
         store,
         revision: entry.revision,
         provider: entry.listener,
+        connected: () =>
+          !closed && entries.get(route) === entry && !!entry.listener && !entry.error,
         runtime: {
           respond(input) {
             signal.throwIfAborted();
@@ -202,9 +212,10 @@ export async function createGatewayManager(options: {
       });
       let stage: 'model' | 'trust' | 'delivery' | 'changed' = 'changed';
       try {
-        const blocked = await options.modelBlock?.();
+        const blocked = work.reply === null && (await options.modelBlock?.());
         if (blocked) throw new GatewayError(blocked);
         const result = await gateway.process({
+          deferred: (error) => failure(entry, error.message),
           stage: (value) => {
             stage = value;
           },
@@ -215,6 +226,7 @@ export async function createGatewayManager(options: {
           signal,
           current,
         });
+        if (result === 'deferred') return result;
         if (!result) throw new GatewayError('changed');
         entry.activity.repliedAt = Date.now();
         return true;
@@ -223,10 +235,10 @@ export async function createGatewayManager(options: {
         if (signal.aborted) throw error;
         const problem = error instanceof GatewayError ? error : new GatewayError(stage, error);
         failure(entry, problem.message);
+        await current((client) => store.block(client, id));
         throw problem;
       }
     }
-    return false;
   };
   const refresh = () => void reconcile().catch(() => {});
   const timer = setInterval(refresh, 3000);
@@ -234,6 +246,8 @@ export async function createGatewayManager(options: {
   refresh();
   return {
     run,
+    recover: store.recover,
+    counts: store.counts,
     status(provider: string, installation: string, revision: string) {
       const entry = entries.get(key(provider, installation));
       return entry?.revision === revision ? { ...entry.activity } : undefined;

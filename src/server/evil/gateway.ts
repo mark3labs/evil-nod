@@ -1,20 +1,24 @@
+import { ConnectorSetupError } from '../../ports/evil/connector-setup.ts';
 import { GatewayError } from './gateway-error.ts';
 import type { PoolClient } from 'pg';
 import type { GatewayProvider, GatewayRuntime } from '../../ports/evil/gateway.ts';
-import { gatewayIngress, type GatewayIngress } from '../../shared/evil/gateway.ts';
+import {
+  gatewayIngress,
+  type GatewayBinding,
+  type GatewayIngress,
+} from '../../shared/evil/gateway.ts';
 import type { GatewayStore } from './gateway-store.ts';
 
 type Current = <T>(operation: (client: PoolClient) => Promise<T>) => Promise<T>;
-type Delivery = {
-  installation: string;
-  identity: string;
-  kind: 'shared' | 'direct';
-  conversation: string;
-  thread: string | null;
-  participant: string | null;
-  text: string;
-  signal: AbortSignal;
+export type GatewayAuthorization = {
+  id: string;
+  turnId: string;
+  nod: string;
+  replyPolicy: NonNullable<GatewayBinding['replyPolicy']>;
+  delivery: Delivery;
+  channelAccess?: { joined: boolean; verifiedMember: boolean; trigger: string };
 };
+type Delivery = Parameters<GatewayProvider['prepareDelivery']>[0];
 
 export function supportsGatewayIngress(provider: GatewayProvider, event: GatewayIngress) {
   const cap = provider.capabilities;
@@ -41,12 +45,8 @@ export function createGateway(options: {
   provider: GatewayProvider;
   runtime: GatewayRuntime;
   enqueue(client: PoolClient, item: { id: string; sessionId: string; nod: string }): Promise<void>;
-  authorize(input: {
-    turnId: string;
-    nod: string;
-    delivery: Delivery;
-    channelAccess?: { joined: boolean; verifiedMember: boolean; trigger: string };
-  }): Promise<false | ((client: PoolClient) => Promise<void>)>;
+  connected?(): boolean;
+  authorize(input: GatewayAuthorization): Promise<false | ((client: PoolClient) => Promise<void>)>;
 }) {
   const { store, provider, runtime, enqueue, authorize } = options;
   async function accept(received: GatewayIngress) {
@@ -69,6 +69,7 @@ export function createGateway(options: {
       turnId: string;
       signal: AbortSignal;
       current: Current;
+      deferred?(error: GatewayError): void;
       stage?(stage: 'model' | 'trust' | 'delivery'): void;
     }) {
       const { id, sessionId, nod, turnId, signal, current } = input;
@@ -81,17 +82,27 @@ export function createGateway(options: {
         !supportsGatewayIngress(provider, initial.event)
       )
         return false;
-      input.stage?.('model');
-      const text = await runtime.respond({
-        text: initial.event.text,
-        transcript: initial.transcript,
-        sessionId,
-        turnId,
-        signal,
-      });
-      signal.throwIfAborted();
-      if (typeof text !== 'string' || !text.trim() || text.length > 100_000)
-        throw new Error('Gateway runtime returned an invalid response.');
+      let text = initial.reply;
+      if (text === null) {
+        input.stage?.('model');
+        text = await runtime.respond({
+          text: initial.event.text,
+          transcript: initial.transcript,
+          sessionId,
+          turnId,
+          signal,
+        });
+        signal.throwIfAborted();
+        if (typeof text !== 'string' || !text.trim() || text.length > 100_000)
+          throw new Error('Gateway runtime returned an invalid response.');
+        const reply = text;
+        const prepared = await current(async (client) => {
+          if (!(await store.load(client, id, sessionId, nod, 'pending'))) return false;
+          return store.prepare(client, id, reply);
+        });
+        if (!prepared) return false;
+      }
+      if (options.connected?.() === false) return 'deferred' as const;
       const event = initial.event;
       const delivery: Delivery = {
         installation: event.installation,
@@ -103,8 +114,31 @@ export function createGateway(options: {
         text,
         signal,
       };
+      input.stage?.('delivery');
+      let send;
+      try {
+        send = await provider.prepareDelivery(delivery);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (
+          options.connected?.() === false ||
+          (error instanceof ConnectorSetupError &&
+            (error.code === 'transport_error' ||
+              error.code === 'ratelimited' ||
+              error.code === 'not_running' ||
+              error.status === 429 ||
+              (error.status ?? 0) >= 500))
+        ) {
+          input.deferred?.(new GatewayError('waiting', error));
+          return 'deferred' as const;
+        }
+        throw new GatewayError('preflight', error);
+      }
+      if (options.connected?.() === false) return 'deferred' as const;
       input.stage?.('trust');
       const validate = await authorize({
+        id,
+        replyPolicy: initial.replyPolicy,
         turnId,
         nod,
         delivery,
@@ -115,15 +149,17 @@ export function createGateway(options: {
         const valid = await store.load(client, id, sessionId, nod, 'pending');
         if (
           !valid ||
+          valid.reply !== text ||
           valid.provider !== provider.id ||
           !supportsGatewayIngress(provider, valid.event)
         )
           return false;
         signal.throwIfAborted();
         await validate(client);
+        if (options.connected?.() === false) return 'deferred' as const;
         return store.markAttempt(client, id);
       });
-      if (!attempted) return false;
+      if (attempted !== true) return attempted;
       return current(async (client) => {
         const valid = await store.load(client, id, sessionId, nod, 'attempting');
         if (
@@ -135,7 +171,7 @@ export function createGateway(options: {
         signal.throwIfAborted();
         await validate(client);
         input.stage?.('delivery');
-        await provider.deliver(delivery);
+        await send();
         signal.throwIfAborted();
         await store.finish(client, id, text);
         return true;
