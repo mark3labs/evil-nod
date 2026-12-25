@@ -12079,6 +12079,7 @@ test(
       await t.test(
         'reset archives the thread, revokes old work and resumes on a fresh thread while preserving saved data',
         async () => {
+          await thread.stopThread(undefined, { all: true });
           const held = await thread.submitUserMessage('Hold old worker');
           await waitFor(() => Boolean(ran(held.turnId)));
           const heldContext = ran(held.turnId)!;
@@ -12100,11 +12101,15 @@ test(
             [randomUUID(), ownerId, old.turnId],
           );
           const openAtReset = randomUUID();
+          const taskTurn = await running('Open task at reset');
           await db.pool.query(
-            "INSERT INTO tasks(id,owner_id,turn_id,session_id,title,done_when,now_text) SELECT $1,$2,id,session_id,'Open task at reset','Fixture done','Fixture step' FROM turns WHERE id=$3",
-            [openAtReset, ownerId, old.turnId],
+            "INSERT INTO tasks(id,owner_id,turn_id,session_id,title,done_when,now_text) VALUES($1,$2,$3,$1,'Open task at reset','Fixture done','Fixture step')",
+            [openAtReset, ownerId, taskTurn.turnId],
           );
-          await db.pool.query('UPDATE turns SET task_id=$1 WHERE id=$2', [openAtReset, old.turnId]);
+          await db.pool.query(
+            'UPDATE turns SET task_id=$1,session_id=$1,background=true WHERE id=$2',
+            [openAtReset, taskTurn.turnId],
+          );
           assert.equal(
             (
               await request('POST', '/api/schedules', {
@@ -12217,7 +12222,7 @@ test(
             ).rows[0].archived_at,
             null,
           );
-          assert.deepEqual(discarded, [firstThreadId]);
+          assert.deepEqual(discarded, [firstThreadId, openAtReset]);
           assert.equal('previousThreadId' in reset.json(), false);
           assert.deepEqual(
             (
