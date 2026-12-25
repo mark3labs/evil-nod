@@ -1,3 +1,4 @@
+import type { SecretInput } from '../shared/evil/secrets.ts';
 import type { FlightSearch } from '../ports/flights.ts';
 import { presentationInputSchema, type Presentation } from '../shared/presentation.ts';
 import { proactiveUpdateSchema, sourceReadSchema } from '../shared/proactivity.ts';
@@ -1465,7 +1466,7 @@ export function createAgentRuntime(dependencies: {
           ...context,
           ...(context.secretRequest
             ? {
-                secretRequest: async (input: { id?: string; path?: string }) => {
+                secretRequest: async (input: SecretInput) => {
                   if (input.id) await ownerGate()(true);
                   assertActive();
                   return context.secretRequest!(input);

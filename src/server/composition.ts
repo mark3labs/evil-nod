@@ -1912,7 +1912,7 @@ async function initializeApplication(
       });
     return feedbackDrafts;
   };
-  const permissionCatalog = createPermissionCatalog(integrations);
+  const permissionCatalog = createPermissionCatalog(integrations, apiSecrets);
   let trust!: ReturnType<typeof createTrust>;
   const approvalTargets = createApprovalTargetVerifier({
     pool,
@@ -1972,7 +1972,12 @@ async function initializeApplication(
       }
       if (action === secretAction) {
         const result = await requests.execute(args, provenance);
-        await ledger.action(provenance.turnId, action, { kind: 'approved' }, String(args.origin));
+        await ledger.action(
+          provenance.turnId,
+          action,
+          provenance.basis ?? { kind: 'approved' },
+          String(args.origin),
+        );
         return result;
       }
       const turnLock = provenance.signal
@@ -3113,7 +3118,7 @@ async function initializeApplication(
         };
       })(),
       secretRequest: (turn, input, signal) =>
-        requests.propose(turn, input, signal, trust, approvals),
+        requests.propose(turn, input, signal, trust, approvals, permissionCatalog),
       requestPayment: async (turn, input, show, admit) => {
         await admit?.(true);
         const { image, ...result } = await payments.request(turn, input);

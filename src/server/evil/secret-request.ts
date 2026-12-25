@@ -1,10 +1,12 @@
-import { validPath } from '../../shared/evil/secrets.ts';
+import { validPath, secretPayload, type SecretInput } from '../../shared/evil/secrets.ts';
 import type { Pool } from 'pg';
 import type { SecretRequest } from '../../ports/evil/secret-request.ts';
-import type { ApprovalExecutionContext, createApprovals } from '../approvals.ts';
+import { turnOrigin, type ApprovalExecutionContext, type createApprovals } from '../approvals.ts';
 import { withTurnLock, type TurnRef } from '../thread.ts';
 import { askedBecause, type createTrust } from '../trust.ts';
 import { createPermissionStore } from './permissions.ts';
+import { permissionContext, permissionReview } from './review.ts';
+import type { createPermissionCatalog } from './catalog.ts';
 import type { createApiSecrets } from './secrets.ts';
 
 export const secretAction = 'NOD_secret_request';
@@ -20,58 +22,77 @@ export function secretRequests(
   store: Awaited<ReturnType<typeof createApiSecrets>>,
   send: SecretRequest,
 ) {
-  const permissions = createPermissionStore(pool, ownerId);
   return {
     async propose(
       turn: TurnRef,
-      input: { id?: string; path?: string },
+      input: SecretInput,
       signal: AbortSignal,
       trust: ReturnType<typeof createTrust>,
       approvals: Awaited<ReturnType<typeof createApprovals>>,
+      catalog: ReturnType<typeof createPermissionCatalog>,
     ) {
-      const { id, path } = input;
-      const { settings, revision } = await permissions.read();
-      if (
-        settings.policy === 'deny' &&
-        settings.contexts[turn.taskMessageId ? 'task' : 'conversation']
-      )
-        throw new Error('API requests are denied by Evil Settings.');
-      const verdict = await trust.check(turn, secretAction, input, signal);
-      if (!verdict.confirm) throw new Error('An API secret requires explicit approval.');
-      const secrets = await store.list();
-      if (id === undefined && path === undefined)
-        return secrets.map(({ id, name, origin }) => ({ id, name, origin }));
-      const secret = secrets.find((item) => item.id === id);
+      const { id, path, method = 'GET' } = input;
+      const origin = await turnOrigin(turn.turnId);
+      if (!origin) throw new Error('This turn is no longer running.');
+      if (!Object.keys(input).length) {
+        await trust.check(turn, secretAction, input, signal);
+        const { settings } = await createPermissionStore(pool, ownerId).read();
+        if (settings.policy === 'deny' && settings.contexts[permissionContext(origin)])
+          throw new Error('API requests are denied by Evil Settings.');
+        return (await store.list()).map(({ id, name, origin }) => ({ id, name, origin }));
+      }
+      const secret = (await store.list()).find((item) => item.id === id);
       if (!secret)
         throw new Error('This API secret is no longer available. List the saved secrets again.');
       if (!path || !validPath(path))
         throw new Error(
           'Use an API path starting with /, up to 1024 characters, without a fragment or traversal.',
         );
-      return approvals.request(
-        turn,
+      const body = JSON.stringify(input.body);
+      secretPayload(method, body);
+      const args = { ...secret, method, path, body };
+      const permission = await permissionReview(
+        pool,
+        ownerId,
+        catalog,
+        origin,
         secretAction,
-        { ...secret, path },
-        {
-          allowed: false,
-          signal,
-          details: { ...askedBecause(verdict), permissionRevision: revision },
-          presentation: {
-            action: 'Send GET',
-            question:
-              'Send GET ' +
-              literal(secret.origin + path) +
-              ' with the saved API secret ' +
-              literal(JSON.stringify(secret.name)) +
-              ' in ' +
-              secret.header +
-              '? The response will be shared with the model.',
-          },
-        },
+        args,
+        turn,
       );
+      if (!permission?.known) throw new Error('The saved API secret changed. List secrets again.');
+      const verdict = await trust.check(turn, secretAction, args, signal, undefined, permission);
+      return approvals.request(turn, secretAction, args, {
+        allowed: !verdict.confirm,
+        ...(verdict.confirm ? {} : { basis: verdict.basis }),
+        validate: permission.validate,
+        signal,
+        details: {
+          ...(verdict.confirm ? askedBecause(verdict) : {}),
+          permissionRevision: permission.revision,
+          permissionScope: permission.scope,
+        },
+        presentation: {
+          action: 'Send ' + method,
+          question:
+            'Send ' +
+            method +
+            ' ' +
+            literal(secret.origin + path) +
+            ' with the saved API secret ' +
+            literal(JSON.stringify(secret.name)) +
+            ' in ' +
+            secret.header +
+            (body === undefined ? '' : ' with JSON body ' + literal(body)) +
+            '? The response will be shared with the model.',
+        },
+      });
     },
     async execute(args: Record<string, unknown>, { turnId, signal }: ApprovalExecutionContext) {
       if (!signal || typeof args.path !== 'string') throw new Error('Missing API request context.');
+      const method = args.method === undefined ? 'GET' : String(args.method);
+      const body = args.body === undefined ? undefined : String(args.body);
+      secretPayload(method, body);
       const { secret, value } = await withTurnLock({ turnId, signal }, async (client) => {
         const claimed = await store.claim(client, String(args.id), String(args.version));
         if (Object.entries(claimed.secret).some(([field, val]) => args[field] !== val))
@@ -84,7 +105,7 @@ export function secretRequests(
         throw error;
       });
       signal.throwIfAborted();
-      return send(secret, value, args.path, signal);
+      return send(secret, value, args.path, signal, method, body);
     },
   };
 }

@@ -452,9 +452,11 @@ export const approvalCases = inParts(
     const application = await createApplication(
       {
         models,
-        async secretRequest(secret, value, path) {
+        async secretRequest(secret, value, path, _signal, method, body) {
           assert.ok(value === syntheticValue);
-          secretCalls.push(secret.origin + path);
+          secretCalls.push(
+            method === 'GET' ? secret.origin + path : `${method} ${secret.origin}${path} ${body}`,
+          );
           return { status: 200, data: { items: 3 } };
         },
         agent: {
@@ -554,7 +556,7 @@ export const approvalCases = inParts(
                 if (planned && calls) {
                   if (planned.sequential) {
                     for (const call of calls)
-                      await (call.tool === 'sign_in'
+                      await (call.tool === 'sign_in' || call.tool === 'secret_request'
                         ? tool(call.tool).execute(call.args)
                         : call.tool
                           ? tool(call.tool).execute({ action: call.action, ...call.args })
@@ -902,7 +904,7 @@ export const approvalCases = inParts(
       cookie: `${accessCookie(port)}=${await accessKey(dataRoot)}`,
     };
     const request = (
-      method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       path: string,
       payload?: Record<string, unknown>,
     ) => application.app.inject({ method, url: path, headers, payload });
@@ -6965,50 +6967,130 @@ export const approvalCases = inParts(
           );
         },
       );
-      await inPart('API secrets require one exact approval and expire after deletion', async () => {
-        const endpoint = '/api/evil/secrets';
-        const origin = 'https://api.example.com';
-        const saved = await request('POST', endpoint, {
-          name: 'Reports',
-          origin,
-          header: 'Authorization',
-          bearer: true,
-          value: syntheticValue,
-        });
-        assert.equal(saved.statusCode, 200);
-        const [{ id, version }] = (await request('GET', endpoint)).json().secrets;
-        const target = '/reports?q=<b>urgent</b>**test**[link](url)``';
-        for (const path of [target, '/other']) {
-          const held = await propose('get', { id, path }, 'secret_request');
-          const [card] = await approvalsFor(held);
-          assert.equal(card?.status, 'pending', JSON.stringify(results.get(held)));
-          const question = await confirmationFor(card);
-          assert.ok(question.includes(origin + path));
-          const rendered = renderToStaticMarkup(createElement(Markdown, {}, question));
-          assert.ok(
-            rendered.includes(origin + path.replaceAll('<', '&lt;').replaceAll('>', '&gt;')),
-          );
-          assert.ok(!JSON.stringify(card).includes(syntheticValue));
-          if (path === '/other')
-            assert.equal(
-              (await request('DELETE', endpoint + '/' + id, { version })).statusCode,
-              200,
-            );
-          else assert.equal(secretCalls.length, 0);
-          const accepted = await request('POST', '/api/messages', {
-            text: 'Yes',
-            replyToMessageId: card.confirmation_message_id,
-            clientMessageId: randomUUID(),
-            approvalAnswer: { approvalId: card.id, approved: true },
+      await inPart(
+        'API secrets scope grants by method and context and expire approvals after deletion',
+        async () => {
+          const endpoint = '/api/evil/secrets';
+          const origin = 'https://api.example.com';
+          const saved = await request('POST', endpoint, {
+            name: 'Reports',
+            origin,
+            header: 'Authorization',
+            bearer: true,
+            value: syntheticValue,
           });
-          assert.equal(accepted.statusCode, 200);
-          await waitFor(accepted.json().turnId, 'succeeded');
-          const [done] = await approvalsFor(held);
-          assert.equal(done.status, path === '/other' ? 'expired' : 'completed');
-          assert.ok(!JSON.stringify(done).includes(syntheticValue));
-          assert.deepEqual(secretCalls, [origin + target]);
-        }
-      });
+          assert.equal(saved.statusCode, 200);
+          const [{ id, version }] = (await request('GET', endpoint)).json().secrets;
+          const url = '/api/evil/permissions';
+          const initial = (await request('GET', url)).json();
+          const account = initial.catalog.find((item: { label: string }) =>
+            item.label.includes(origin),
+          );
+          const patch = account.tools.find((item: { label: string }) =>
+            item.label.startsWith('PATCH'),
+          ).tool;
+          const settings = structuredClone(initial.settings);
+          settings.accounts[account.account] = { policy: 'inherit', tools: { [patch]: 'auto' } };
+          const grant = await request('PUT', url, { revision: initial.revision, settings });
+          assert.equal(grant.statusCode, 200);
+          await taskTurn(randomUUID(), [
+            {
+              tool: 'secret_request',
+              action: 'patch',
+              args: { id, path: '/item', method: 'PATCH', body: { enabled: true } },
+            },
+          ]);
+          assert.deepEqual(secretCalls.splice(0), [`PATCH ${origin}/item {"enabled":true}`]);
+          const scheduled = async () => {
+            const prompt = `Synthetic scheduled API ${randomUUID()}`;
+            plans.set(prompt, {
+              tool: 'secret_request',
+              action: 'patch',
+              args: { id, path: '/scheduled', method: 'PATCH' },
+            });
+            const schedule = await reminder();
+            const turnId = await transaction(async (client) => {
+              const turnId = await enqueueTurn(prompt, {
+                source: 'schedule',
+                sourceId: `schedule-fixture:${randomUUID()}`,
+                background: true,
+                client,
+              });
+              await client.query(
+                `INSERT INTO schedule_runs(id,owner_id,schedule_id,schedule_revision,job_id,title,turn_id,scheduled_for,time_zone,authority)
+               VALUES($1,$2,$3,0,$4,$5,$6,$7,'UTC',jsonb_build_object('messages',jsonb_build_array(jsonb_build_object('id',null,'at',now(),'text',$8::text))))`,
+                [
+                  randomUUID(),
+                  ownerId,
+                  schedule.id,
+                  randomUUID(),
+                  'Synthetic API',
+                  turnId,
+                  new Date().toISOString(),
+                  'Patch the synthetic item.',
+                ],
+              );
+              return turnId;
+            }, pool);
+            await waitFor(turnId, 'succeeded|failed');
+            assert.deepEqual(await approvalsFor(turnId), []);
+            await request('DELETE', `/api/schedules/${schedule.id}`);
+          };
+          await scheduled();
+          assert.deepEqual(secretCalls, []);
+          settings.contexts.schedule = true;
+          const expanded = await request('PUT', url, { revision: grant.json().revision, settings });
+          assert.equal(expanded.statusCode, 200);
+          await scheduled();
+          assert.deepEqual(secretCalls.splice(0), [`PATCH ${origin}/scheduled undefined`]);
+          const target = '/reports?q=<b>urgent</b>**test**[link](url)``';
+          for (const path of [target, '/other']) {
+            const held = await propose(
+              'get',
+              { id, path, ...(path === '/other' ? { method: 'DELETE', body: { item: 42 } } : {}) },
+              'secret_request',
+            );
+            const [card] = await approvalsFor(held);
+            assert.equal(card?.status, 'pending', JSON.stringify(results.get(held)));
+            const question = await confirmationFor(card);
+            assert.ok(question.includes(origin + path));
+            if (path === '/other')
+              assert.ok(question.includes('DELETE') && question.includes('{"item":42}'));
+            const rendered = renderToStaticMarkup(createElement(Markdown, {}, question));
+            assert.ok(
+              rendered.includes(origin + path.replaceAll('<', '&lt;').replaceAll('>', '&gt;')),
+            );
+            assert.ok(!JSON.stringify(card).includes(syntheticValue));
+            if (path === '/other')
+              assert.equal(
+                (await request('DELETE', endpoint + '/' + id, { version })).statusCode,
+                200,
+              );
+            else assert.equal(secretCalls.length, 0);
+            const accepted = await request('POST', '/api/messages', {
+              text: 'Yes',
+              replyToMessageId: card.confirmation_message_id,
+              clientMessageId: randomUUID(),
+              approvalAnswer: { approvalId: card.id, approved: true },
+            });
+            assert.equal(accepted.statusCode, 200);
+            await waitFor(accepted.json().turnId, 'succeeded');
+            const [done] = await approvalsFor(held);
+            assert.equal(done.status, path === '/other' ? 'expired' : 'completed');
+            assert.ok(!JSON.stringify(done).includes(syntheticValue));
+            assert.deepEqual(secretCalls, [origin + target]);
+          }
+          assert.equal(
+            (
+              await request('PUT', url, {
+                revision: expanded.json().revision,
+                settings: initial.settings,
+              })
+            ).statusCode,
+            200,
+          );
+        },
+      );
       await inPart(
         'saved login consent keeps the account name and enters a code only with exact-origin consent',
         async () => {

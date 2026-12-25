@@ -5,4 +5,6 @@ export type SecretRequest = (
   value: string,
   path: string,
   signal: AbortSignal,
+  method?: string,
+  body?: string,
 ) => Promise<{ status: number; data: unknown }>;

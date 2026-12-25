@@ -47,8 +47,8 @@ function SecretsDialog({ close }: { close(): void }) {
           {editing === 'new' ? 'Add API secret' : editing ? 'Edit API secret' : 'API secrets'}
         </DialogTitle>
         <DialogDescription>
-          Nod asks you to approve each exact GET request before sending a secret to its saved HTTPS
-          origin.
+          Nod adds the key only on the server. Approve each request or allow specific methods in
+          Evil Settings → Apps. Each method covers every path on the saved HTTPS origin.
         </DialogDescription>
         {editing ? (
           <SecretEditor

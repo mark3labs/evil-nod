@@ -8,7 +8,7 @@ Select **Evil Settings** below **Settings** in the sidebar, or open `/evil-setti
 
 ### API secrets
 
-[API secrets](src/content/docs/trust/vault.mdx#api-secrets-in-evil-nod) live in Settings → Vault. The owner-only `/api/evil/secrets` routes use `evil_api_secrets` and `evil_api_secret_history`. Vault key checks and rotation cover the encrypted values. The Vault page mounts the fork editor. The agent port, runtime tools, Pi trace filtering and thread fence expose `secret_request` in private chats. Composition wires the HTTPS provider and approval executor. Trust requires confirmation, action presentation names the request, and the executor checks the approved secret version before use. Global conversation denial applies; auto-approval never does.
+[API secrets](src/content/docs/trust/vault.mdx#api-secrets-in-evil-nod) live in Settings → Vault. The owner-only `/api/evil/secrets` routes use `evil_api_secrets` and `evil_api_secret_history`. Vault key checks and rotation cover the encrypted values. The Vault page mounts the fork editor. The agent port, runtime tools, Pi trace filtering and thread fence expose `secret_request` in private Nod chats, tasks and unattended runs. Composition wires the HTTPS provider and approval executor. The permission catalog binds each method to the saved secret version. Trust requires exact confirmation or a matching automatic grant in the current context. Unattended calls without a grant fail closed. Action presentation includes the method and JSON body, and the executor checks the approved secret version before use.
 
 ### Permission storage
 

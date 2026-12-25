@@ -48,7 +48,7 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
       <section className="account-region">
         <SettingRow
           label="Global policy"
-          description="Auto-approve bypasses the trust check for currently listed tools in enabled contexts. New or changed tools stay on Standard."
+          description="Auto-approve allows all listed tools, including API secret methods, in enabled contexts. New or changed tools stay on Standard."
         >
           <Select
             aria-label="Global policy"
@@ -168,7 +168,7 @@ function Accounts({
         />
         <SettingRow
           label={enabled.length ? `Applies to: ${enabled.join(', ')}` : 'All contexts use Standard'}
-          description="Tool overrides take priority. New tools stay outside automatic grants. HTTP and CLI list only exact connection checks."
+          description="Tool overrides take priority. New tools stay outside automatic grants. API secret methods cover all paths on the saved origin. HTTP and CLI connections list only exact checks."
         >
           {(account !== null || tool !== null) && (
             <Button variant="secondary" onClick={() => navigate('/evil-settings/apps')}>
