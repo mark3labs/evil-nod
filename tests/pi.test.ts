@@ -4174,7 +4174,9 @@ test('decision routing uses the selected connection and never sends subscription
   const requests: Array<{ url: string; key: string | null }> = [];
   t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, options?: RequestInit) => {
     requests.push({ url: String(url), key: new Headers(options?.headers).get('authorization') });
-    const openai = String(url).includes('api.openai.com');
+    const openai = ['https://api.openai.com', 'https://eu.api.openai.com'].includes(
+      new URL(String(url)).origin,
+    );
     return Response.json({
       answers: openai
         ? [{ type: 'choice', name: 'answer', choice: false }]
@@ -4306,9 +4308,10 @@ test('trust mode selects available Jev, Decider and OpenAI before the small LLM'
     });
     if (fail) return new Response('', { status: 503 });
     return Response.json({
-      answers: String(url).includes('api.openai.com')
-        ? [{ type: 'choice', name: 'answer', choice: false }]
-        : { answer: { type: 'choice', choice: 'false' } },
+      answers:
+        new URL(String(url)).origin === 'https://eu.api.openai.com'
+          ? [{ type: 'choice', name: 'answer', choice: false }]
+          : { answer: { type: 'choice', choice: 'false' } },
       usage: { input_tokens: 1 },
     });
   });

@@ -3741,11 +3741,12 @@ test('hosted connection proof signs only the opened broker popup challenge for i
       registerLocalAccess(app, 4310, { key: 'synthetic-owner-key', origin });
       browser.registerRoutes(app);
       let browserKey: unknown;
+      const pair = brokerOrigin + '/v2/connect/pair?ticket=synthetic-proof';
       const url = await browser.open(id, brokerOrigin, async (key, uiOrigin, native) => {
         browserKey = key;
         assert.equal(uiOrigin, origin);
         assert.equal(native, undefined);
-        return brokerOrigin + '/v2/connect/pair?ticket=synthetic-proof';
+        return pair;
       });
       const bootstrap = await app.inject({
         url: new URL(url).pathname,
@@ -3816,7 +3817,7 @@ test('hosted connection proof signs only the opened broker popup challenge for i
       assert.equal(popup.location.href, '');
       (dom.window.document.getElementById('connect') as HTMLButtonElement).click();
       (dom.window.document.getElementById('connect') as HTMLButtonElement).click();
-      await until(() => browserKey !== undefined && popup.location.href.startsWith(brokerOrigin));
+      await until(() => browserKey !== undefined && popup.location.href === pair);
       const challenge = [
         'nod-proxy-connect-v2',
         id,
@@ -8277,7 +8278,10 @@ test(
     assert.equal(result.status, 'waiting_user');
     assert.equal(f.callbacks.length, 2);
     assert.deepEqual(replies, []);
-    assert.ok(result.message?.includes('https://consent.example.com/connect'));
+    assert.equal(
+      result.message?.match(/\]\(<([^>]+)>\)/)?.[1],
+      'https://consent.example.com/connect?account=account-2',
+    );
     const pending = (
       await f.pool.query('SELECT * FROM app_connections WHERE owner_id=$1 AND turn_id=$2', [
         'local-development',
