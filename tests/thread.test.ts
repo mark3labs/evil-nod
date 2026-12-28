@@ -1385,6 +1385,18 @@ test(
              (4,'tool_failed','apps'),(5,'thought','synthetic-private'),(6,'tool_complete','synthetic-private')) v(n,type,summary)`,
           [turns[0]],
         );
+        const callId = randomUUID();
+        callIds.push(callId);
+        await db.pool.query(
+          `INSERT INTO turn_events(id,turn_id,type,summary,call_id,command,created_at)
+           VALUES(gen_random_uuid(),$1,'tool_start','read',$2,$3,now()+interval '7 seconds'),
+                 (gen_random_uuid(),$1,'tool_complete','read',$2,NULL,now()+interval '8 seconds')`,
+          [
+            turns[0],
+            callId,
+            { call: { name: 'read', args: { path: 'report.txt' } }, internal: 'synthetic-private' },
+          ],
+        );
         const snapshot = await observe(own);
         assert.equal(snapshot.statusCode, 200);
         assert.equal(snapshot.headers['cache-control'], 'no-store');
@@ -1394,17 +1406,28 @@ test(
         assert.deepEqual(
           events.map(({ kind, status }) => [kind, status]),
           [
-            ['terminal', 'started'],
             ['terminal', 'exit 2'],
             ['terminal', 'started'],
             ['browser', 'completed'],
             ['files', 'completed'],
             ['app', 'failed'],
             ['tool', 'completed'],
+            ['files', 'completed'],
           ],
         );
-        assert.ok(events[1]!.durationMs! >= 0);
-        for (const marker of [...turns, ...callIds, 'synthetic', own])
+        assert.deepEqual(events.at(-1)?.call, { name: 'read', args: { path: 'report.txt' } });
+        assert.ok(events[0]!.durationMs! >= 0);
+        assert.equal(events[0]?.command, 'ls synthetic-own');
+        assert.equal(events[0]?.output, 'synthetic output');
+        assert.equal(events[1]?.command, 'ls synthetic-own --second');
+        for (const marker of [
+          ...turns,
+          ...callIds,
+          'synthetic-private',
+          'synthetic-ended',
+          'cat x',
+          own,
+        ])
           assert.ok(!snapshot.body.includes(marker));
         assert.deepEqual((await request('GET', computer)).json(), before.json());
         assert.ok((await observe(ended)).body.includes('interrupted'));

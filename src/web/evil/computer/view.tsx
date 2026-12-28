@@ -34,6 +34,8 @@ import {
 } from '../../ui/icons';
 import { Screen } from './screen';
 import { Windows, type Tool } from './windows';
+import { CodeView } from '../../components/attachment-code';
+import '../../components/artifact-preview.css';
 import './view.css';
 
 const kinds = {
@@ -60,6 +62,33 @@ function duration(ms: number) {
     : ms < 60000
       ? `${(ms / 1000).toFixed(1)} s`
       : `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`;
+}
+function CallDetails({ event, preview }: { event: ComputerEvent; preview: boolean }) {
+  const { call, command, output } = event;
+  const [open, setOpen] = useState(false);
+  const args = call?.args;
+  const hint = args && Object.values(args).join(' · ');
+  if (preview) return command || hint ? <code className="ec-hint">{command || hint}</code> : null;
+  return (
+    <>
+      {command && <CodeView text={command} language="shellscript" wrap numbers={false} />}
+      {(args || output) && (
+        <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+          <summary>
+            <CaretRightIcon size="sm" />
+            {args ? 'Arguments' : 'Output'}
+            <code className="ec-hint">{hint || output?.trimStart().split('\n', 1)[0]}</code>
+          </summary>
+          {open &&
+            (args ? (
+              <CodeView text={JSON.stringify(args, null, 2)} language="json" wrap numbers={false} />
+            ) : (
+              <pre>{output}</pre>
+            ))}
+        </details>
+      )}
+    </>
+  );
 }
 function Timeline({
   events,
@@ -103,18 +132,22 @@ function Timeline({
         {!entries.length && (
           <p>{terminal ? 'No commands in recent activity.' : 'No recent activity.'}</p>
         )}
-        {(preview ? entries.slice(-3) : entries).map(({ kind, status, at, durationMs }, i) => {
+        {(preview ? entries.slice(-3) : entries).map((event) => {
+          const { kind, status, at, durationMs, call } = event;
           const [label, Icon] = kinds[kind];
           return (
-            <div key={`${at}-${i}`} className="ec-line">
-              <Icon size="nav" />
-              <span>
-                {label} · {status}
-                {durationMs !== undefined && ` · ${duration(durationMs)}`}
-              </span>
-              <time title={formatDateTime(at)} dateTime={at}>
-                {formatTime(at)}
-              </time>
+            <div key={`${at}-${kind}-${status}-${call?.name ?? ''}`} className="ec-entry">
+              <div className="ec-line">
+                <Icon size="nav" />
+                <span>
+                  <strong>{call?.name ?? label}</strong> · {status}
+                  {durationMs !== undefined && ` · ${duration(durationMs)}`}
+                </span>
+                <time title={formatDateTime(at)} dateTime={at}>
+                  {formatTime(at)}
+                </time>
+              </div>
+              <CallDetails event={event} preview={preview} />
             </div>
           );
         })}

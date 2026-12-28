@@ -1,3 +1,4 @@
+import { computerCall } from '../shared/evil/computer-call.ts';
 import type { SecretInput } from '../shared/evil/secrets.ts';
 import type { FlightSearch } from '../ports/flights.ts';
 import { presentationInputSchema, type Presentation } from '../shared/presentation.ts';
@@ -963,7 +964,7 @@ export function createAgentRuntime(dependencies: {
             callId: id,
             ...(site ? { site } : {}),
             ...(web.detail ? { detail: web.detail } : {}),
-            ...(record && command !== undefined ? { command: record } : {}),
+            ...(record && (command !== undefined || record.call) ? { command: record } : {}),
           };
         };
         const end = (fields: {
@@ -999,7 +1000,11 @@ export function createAgentRuntime(dependencies: {
           await context.emit(
             'tool_start',
             name === 'skills' || name === 'chrome' ? eventLabel : label,
-            event({ command }),
+            event(
+              name !== 'bash' && dependencies.redactCommand
+                ? { call: computerCall(name, params, dependencies.redactCommand) }
+                : { command },
+            ),
           );
           assertActive();
           const reply =
