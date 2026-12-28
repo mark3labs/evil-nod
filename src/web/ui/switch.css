@@ -1,0 +1,34 @@
+.switch {
+  display: flex;
+  flex-shrink: 0;
+  width: 40px;
+  height: 24px;
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--switch-off);
+}
+.switch > span {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--switch-thumb);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.2),
+    0 0 0 0.5px rgb(0 0 0 / 0.08);
+  transition: transform 160ms ease;
+}
+.switch[data-checked] {
+  background: oklch(from var(--brand) calc(l + var(--switch-on-shift)) c h);
+}
+.switch[data-checked] > span {
+  transform: translateX(16px);
+}
+.switch[data-disabled] {
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch > span {
+    transition: none;
+  }
+}

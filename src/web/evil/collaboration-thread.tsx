@@ -4,15 +4,10 @@ import type { CollaborationEvent } from '../../shared/evil/collaboration';
 import { errorMessage, post } from '../lib/api';
 import { formatDateTime, useDateFormat } from '../lib/date-format';
 import { TaskCard } from '../pages/tasks';
-import {
-  Button,
-  Input,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  Notice,
-} from '../ui/ui';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
+import { Notice } from '../ui/notice';
 import { Participants } from './participants';
 import '../components/work-dialog.css';
 
@@ -115,14 +110,14 @@ export default function Thread({
         if (!next) close();
       }}
     >
-      <DialogContent className="work-dialog evil-thread" initialFocus={false}>
+      <DialogContent bare className="work-dialog evil-thread" initialFocus={false}>
         <header className="work-dialog-head">
           <div className="work-dialog-title">
             <DialogTitle>Shared thread</DialogTitle>
             <DialogDescription>Choose a bot to open its chat.</DialogDescription>
           </div>
           {open.size > 0 && (
-            <Button variant="outline" size="sm" disabled={stopping} onClick={stopAll}>
+            <Button variant="secondary" size="sm" disabled={stopping} onClick={stopAll}>
               {stopping ? 'Stopping…' : `Stop all (${open.size})`}
             </Button>
           )}

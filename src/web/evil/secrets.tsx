@@ -2,17 +2,12 @@ import { useEffect, useState } from 'react';
 import type { ApiSecret } from '../../shared/evil/secrets';
 import { usePageData } from '../hooks/use-page-data';
 import { api, ApiError, errorMessage } from '../lib/api';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  Field,
-  Input,
-  Loading,
-  Notice,
-} from '../ui/ui';
+import { Button } from '../ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
 import './secrets.css';
 
 const endpoint = '/api/evil/secrets';
@@ -22,7 +17,7 @@ export function ApiSecrets() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+      <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)}>
         API secrets
       </Button>
       {open && <SecretsDialog close={() => setOpen(false)} />}
@@ -66,7 +61,7 @@ function SecretsDialog({ close }: { close(): void }) {
             {error && (
               <Notice>
                 Could not load API secrets{status && ` (HTTP ${status})`}: {error}{' '}
-                <Button size="sm" variant="outline" onClick={() => void refresh()}>
+                <Button size="sm" variant="secondary" onClick={() => void refresh()}>
                   Retry
                 </Button>
               </Notice>
@@ -85,7 +80,7 @@ function SecretsDialog({ close }: { close(): void }) {
                       {item.bearer && ' · Bearer'}
                     </div>
                     <Button
-                      variant="outline"
+                      variant="secondary"
                       size="sm"
                       aria-label={`Edit ${item.name}`}
                       onClick={() => setEditing(item)}
@@ -258,7 +253,7 @@ function SecretEditor({
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={busy}
             onClick={() => (revealed ? setRevealed('') : void run('reveal'))}
           >
@@ -270,7 +265,7 @@ function SecretEditor({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(revealed);
@@ -304,7 +299,7 @@ function SecretEditor({
         )}
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           disabled={busy}
           onClick={() => (deleting ? setDeleting(false) : back())}
         >

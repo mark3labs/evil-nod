@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { AppState } from '../../../shared/contracts';
 import { navigate } from '../../lib/navigation';
-import { Loading, Notice } from '../../ui/ui';
+import { Loading } from '../../ui/loading';
+import { Notice } from '../../ui/notice';
 
 const ComputerView = lazy(() =>
   import('./view').then(({ ComputerView }) => ({ default: ComputerView })),

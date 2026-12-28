@@ -14,9 +14,9 @@
 .evil-communication {
   width: min(100%, 34rem);
   padding: 14px 16px;
-  border: 1px solid var(--color-border-secondary);
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: var(--color-bg-raised);
+  background: var(--surface-raised);
   color: var(--color-text);
   font: inherit;
   text-align: start;
@@ -37,7 +37,7 @@
   min-width: 0;
 }
 .evil-participants {
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
   font-weight: 550;
 }
 .evil-participants > * > span:last-child {
@@ -71,7 +71,7 @@
 .evil-thread-link,
 .evil-exchange time {
   color: var(--color-text-secondary);
-  font-size: var(--text-control);
+  font-size: var(--font-size-body);
 }
 .evil-progress {
   padding: 8px 12px;
@@ -97,7 +97,7 @@
 }
 .evil-exchange + .evil-exchange {
   padding-top: 16px;
-  border-top: 1px solid var(--color-border-secondary);
+  border-top: 1px solid var(--border);
 }
 .evil-exchange > header {
   flex-wrap: wrap;

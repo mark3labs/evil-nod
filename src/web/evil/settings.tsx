@@ -3,15 +3,10 @@ import type { PermissionSettings } from '../../shared/evil/permissions';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { guardNavigation, navigate } from '../lib/navigation';
 import { SquaresFourIcon, CalendarDotsIcon, ShieldCheckIcon } from '../ui/common-icons';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-  Loading,
-  Notice,
-} from '../ui/ui';
+import { Button } from '../ui/button';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../ui/dialog';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
 import { SettingRow } from '../ui/setting-row';
 import './permissions.css';
 import { ArrowsClockwiseIcon } from '../ui/icons';
@@ -205,6 +200,7 @@ export default function EvilSettings({
       }}
     >
       <DialogContent
+        bare
         className="account-settings settings-dialog evil-dialog"
         initialFocus={() => heading.current}
         finalFocus={false}

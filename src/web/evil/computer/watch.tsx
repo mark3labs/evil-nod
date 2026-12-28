@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Task } from '../../../shared/contracts';
 import { MonitorIcon } from '../../ui/common-icons';
-import { Button } from '../../ui/ui';
+import { Button } from '../../ui/button';
 
 export function WatchLive({ task, since, botId }: { task?: Task; since?: string; botId?: string }) {
   const start = Date.parse(task?.createdAt ?? since ?? '');

@@ -6,7 +6,8 @@ import {
   onboardingVersion,
   type OnboardingStep,
 } from '../../../shared/onboarding';
-import { Button, Notice } from '../../ui/ui';
+import { Button } from '../../ui/button';
+import { Notice } from '../../ui/notice';
 import { SetupProgress } from '../../components/setup-progress';
 import {
   desktopRuntimeAvailable,
@@ -332,7 +333,7 @@ export function Onboarding({
       >
         {missing ? (
           <Button
-            variant="outline"
+            variant="secondary"
             onClick={() => {
               setFinishing(0);
               setCompletionFailed(false);
@@ -344,7 +345,7 @@ export function Onboarding({
             {missing === 'brain' ? 'Connect an AI provider' : 'Connect Gmail'}
           </Button>
         ) : (
-          <Button variant="outline" onClick={retry}>
+          <Button variant="secondary" onClick={retry}>
             Try again
           </Button>
         )}
