@@ -1,9 +1,16 @@
 import type { ComponentType } from 'react';
 import { ButtonPage, TextLinkPage, ActionMenuPage } from './actions';
-import { ActionCardPage, IntegrationCardPage, ConnectRowPage, SettingRowPage } from './cards';
+import {
+  ActionCardPage,
+  AnswerChoicesPage,
+  IntegrationCardPage,
+  ConnectRowPage,
+  SettingRowPage,
+} from './cards';
 import {
   NoticePage,
   LoadingPage,
+  LiveLinePage,
   StatusPage,
   DesktopToastPage,
   SetupProgressPage,
@@ -18,9 +25,27 @@ import {
   InlineNamePage,
 } from './forms';
 import { ColourPage, TextSizesPage, AvatarsPage, LogosPage, BrandPage } from './foundations';
-import { TabsPage, SegmentedControlPage, FilterChipsPage } from './navigation';
+import {
+  TabsPage,
+  SegmentedControlPage,
+  FilterChipsPage,
+  PageHeaderPage,
+  SubpagePage,
+} from './navigation';
 import { DialogPage, TooltipPage } from './overlays';
 import { IconsPage } from './icons';
+import { AttachmentsPage, ComposerPage, MessagePage, WorkPage } from './chat';
+import {
+  BrowserHandoffPage,
+  BugReportPage,
+  ConnectAppsPage,
+  ModelFailurePage,
+  PassPage,
+  PhoneOfferPage,
+  ScheduleRunPage,
+  SurveyPage,
+} from './chat-cards';
+import { ComparePage, DraftPage, FactsPage, ItemsPage, SchedulePage } from './presentations';
 
 interface GuidePage {
   id: string;
@@ -79,6 +104,8 @@ export const groups: { title: string; pages: GuidePage[] }[] = [
         Page: SegmentedControlPage,
       },
       { id: 'filters', title: 'FilterChips', Page: FilterChipsPage },
+      { id: 'page-header', title: 'PageHeader', Page: PageHeaderPage },
+      { id: 'subpage', title: 'SubpageHeading and SubpageLink', Page: SubpagePage },
     ],
   },
   {
@@ -93,6 +120,7 @@ export const groups: { title: string; pages: GuidePage[] }[] = [
     pages: [
       { id: 'notices', title: 'Notice', Page: NoticePage },
       { id: 'loading', title: 'Loading and Skeleton', Page: LoadingPage },
+      { id: 'live-line', title: 'LiveLine', Page: LiveLinePage },
       {
         id: 'status',
         title: 'Status marks',
@@ -115,12 +143,49 @@ export const groups: { title: string; pages: GuidePage[] }[] = [
     pages: [
       { id: 'action-card', title: 'ActionCard', Page: ActionCardPage },
       {
+        id: 'answer-choices',
+        title: 'AnswerChoices and ChoiceAnswer',
+        Page: AnswerChoicesPage,
+      },
+      {
         id: 'integration',
         title: 'IntegrationCard',
         Page: IntegrationCardPage,
       },
       { id: 'connect-row', title: 'ConnectRow', Page: ConnectRowPage },
       { id: 'setting-row', title: 'SettingRow', Page: SettingRowPage },
+    ],
+  },
+  {
+    title: 'Chat',
+    pages: [
+      { id: 'message', title: 'MessageBubble', Page: MessagePage },
+      { id: 'composer', title: 'Composer', Page: ComposerPage },
+      { id: 'attachments', title: 'MessageAttachments', Page: AttachmentsPage },
+      { id: 'work', title: 'WorkRow and TaskChip', Page: WorkPage },
+    ],
+  },
+  {
+    title: 'Chat cards',
+    pages: [
+      { id: 'connect-apps', title: 'ConnectApps and SetupActions', Page: ConnectAppsPage },
+      { id: 'pass-card', title: 'PassCard', Page: PassPage },
+      { id: 'phone-offer', title: 'PhoneOfferCard', Page: PhoneOfferPage },
+      { id: 'browser-handoff', title: 'BrowserHandoff', Page: BrowserHandoffPage },
+      { id: 'model-failure', title: 'ModelFailureCard', Page: ModelFailurePage },
+      { id: 'schedule-run', title: 'ScheduleRunTrack', Page: ScheduleRunPage },
+      { id: 'bug-report', title: 'BugReportCard', Page: BugReportPage },
+      { id: 'survey', title: 'SurveyCard', Page: SurveyPage },
+    ],
+  },
+  {
+    title: 'Presentation cards',
+    pages: [
+      { id: 'items-card', title: 'Items', Page: ItemsPage },
+      { id: 'compare-card', title: 'Compare', Page: ComparePage },
+      { id: 'schedule-card', title: 'Schedule', Page: SchedulePage },
+      { id: 'facts-card', title: 'Facts', Page: FactsPage },
+      { id: 'draft-card', title: 'Draft', Page: DraftPage },
     ],
   },
 ];
