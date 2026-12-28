@@ -136,7 +136,7 @@ function Timeline({
           const { kind, status, at, durationMs, call } = event;
           const [label, Icon] = kinds[kind];
           return (
-            <div key={`${at}-${kind}-${status}-${call?.name ?? ''}`} className="ec-entry">
+            <div key={event.key} className="ec-entry">
               <div className="ec-line">
                 <Icon size="nav" />
                 <span>

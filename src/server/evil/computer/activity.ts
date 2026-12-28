@@ -22,7 +22,7 @@ const activity = `WITH selected AS (
     AND ($3 IS NOT NULL OR $4 IS NOT NULL OR u.created_at>=COALESCE(s.cleared,'-infinity'))
   ORDER BY u.created_at DESC,u.id DESC LIMIT 100
 ), timeline AS (
-  SELECT e.id,e.created_at AS at,
+  SELECT COALESCE(b.id,e.id) AS id,e.created_at AS at,
     CASE WHEN e.summary='bash' THEN 'terminal'
       WHEN e.summary='browser' OR starts_with(e.summary,'browser ') THEN 'browser'
       WHEN e.summary IN ('read','write','edit','ls','find','share file') THEN 'files'
@@ -40,7 +40,7 @@ const activity = `WITH selected AS (
     CASE WHEN e.summary='bash' THEN e.command->>'output' END AS output
   FROM recent u JOIN turn_events e ON e.turn_id=u.id
   LEFT JOIN LATERAL (
-    SELECT created_at,command FROM turn_events
+    SELECT id,created_at,command FROM turn_events
     WHERE turn_id=u.id AND call_id=e.call_id AND type='tool_start'
     ORDER BY created_at,id LIMIT 1
   ) b ON e.type<>'tool_start'
@@ -58,13 +58,16 @@ const activity = `WITH selected AS (
   WHERE status IN ('waiting','succeeded','failed','cancelled','interrupted','queued')
   ORDER BY at DESC,id DESC LIMIT 100
 )
-SELECT kind,status,at,since,call,command,output FROM selected LEFT JOIN timeline ON true ORDER BY at,timeline.id`;
+SELECT kind,status,at,since,call,command,output,
+  encode(sha256(uuid_send(timeline.id)), 'hex') AS identity
+FROM selected LEFT JOIN timeline ON true ORDER BY at,timeline.id`;
 
 export function registerComputerActivity(app: FastifyInstance, pool: Pool, ownerId: string) {
   app.get('/api/evil/computer', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { threadId, taskId, botId } = selection.parse(request.query);
     const { rows } = await pool.query<{
+      identity: string;
       kind: ComputerEvent['kind'] | null;
       status: string;
       at: Date;
@@ -75,9 +78,10 @@ export function registerComputerActivity(app: FastifyInstance, pool: Pool, owner
     }>(activity, [ownerId, threadId, taskId ?? null, botId ?? null]);
     if (!rows.length) return reply.code(404).send({ error: 'Conversation or task not found.' });
     const events: ComputerEvent[] = [];
-    for (const { kind, status, at, since, call, command, output } of rows) {
+    for (const { identity, kind, status, at, since, call, command, output } of rows) {
       if (!kind) continue;
       events.push({
+        key: kind === 'task' && status === 'started' ? `start:${identity}` : identity,
         kind,
         status,
         at: at.toISOString(),

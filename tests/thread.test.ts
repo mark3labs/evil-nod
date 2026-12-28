@@ -1429,6 +1429,31 @@ test(
           own,
         ])
           assert.ok(!snapshot.body.includes(marker));
+        const simultaneous = [randomUUID(), randomUUID()];
+        await db.pool.query(
+          `INSERT INTO turn_events(id,turn_id,type,summary,call_id,created_at)
+           SELECT id,$1,'tool_start','read',id,now()+interval '10 seconds'
+           FROM unnest($2::uuid[]) AS ids(id)`,
+          [turns[0], simultaneous],
+        );
+        const running = (await observe(own)).json<{ events: typeof events }>().events.slice(-2);
+        assert.equal(running[0].at, running[1].at);
+        assert.notEqual(running[0].key, running[1].key);
+        await db.pool.query(
+          `INSERT INTO turn_events(id,turn_id,type,summary,call_id,created_at)
+           SELECT gen_random_uuid(),$1,'tool_complete','read',id,now()+interval '11 seconds'
+           FROM unnest($2::uuid[]) AS ids(id)`,
+          [turns[0], simultaneous],
+        );
+        const finished = await observe(own);
+        for (const id of simultaneous) assert.ok(!finished.body.includes(id));
+        assert.deepEqual(
+          finished
+            .json<{ events: typeof events }>()
+            .events.slice(-2)
+            .map((e) => [e.key, e.status]),
+          running.map((e) => [e.key, 'completed']),
+        );
         assert.deepEqual((await request('GET', computer)).json(), before.json());
         assert.ok((await observe(ended)).body.includes('interrupted'));
         assert.equal((await observe(foreign)).statusCode, 404);
