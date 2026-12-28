@@ -8,6 +8,7 @@ export interface ExecutionScope {
 }
 
 export interface WorkspaceCommandRecord {
+  call?: import('./evil/computer-call.ts').ComputerCall;
   command?: string;
   exitCode?: number;
   output?: string;

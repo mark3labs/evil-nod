@@ -308,6 +308,46 @@ test('answer choices remain ordinary questions with runtime-owned IDs and bounde
   assert.equal(plain.result.answerChoices, undefined);
 });
 
+test('computer calls keep selected arguments without credentials or submitted content', async () => {
+  const secret = 'synthetic-private-key';
+  const records: WorkspaceCommandRecord[] = [];
+  await fixture(
+    async (_tools, emit, options) => {
+      await options.runTool(
+        'write',
+        { path: `reports/${secret}.txt`, content: 'private draft' },
+        async () => ({ content: [] }),
+      );
+      await options.runTool(
+        'browser',
+        { action: 'fill', text: 'private input', url: 'https://example.test/?token=private' },
+        async () => ({ content: [] }),
+      );
+      await options.runTool(
+        'apps',
+        { action: 'SEARCH_TOOLS', args: { query: 'private search' } },
+        async () => ({ content: [] }),
+      );
+      emit({ type: 'final', text: 'Done' });
+    },
+    {
+      emit: async (_type, _summary, event) => {
+        if (event?.command) records.push(event.command);
+      },
+    },
+    { redactCommand: createCommandRedactor([secret]) },
+  );
+  assert.deepEqual(
+    records.map((record) => record.call),
+    [
+      { name: 'write', args: { path: 'reports/[redacted].txt' } },
+      { name: 'browser', args: { action: 'fill', host: 'example.test' } },
+      { name: 'apps', args: { action: 'SEARCH_TOOLS' } },
+    ],
+  );
+  assert.ok(!JSON.stringify(records).includes('private'));
+});
+
 test('command output removes whole secrets before taking a bounded tail', async () => {
   const secret = 'synthetic-boundary-private-value';
   const output = `prefix ${secret} password=${'x'.repeat(64_000 - 10 - Math.floor(secret.length / 2))}`;
