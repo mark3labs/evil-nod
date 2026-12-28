@@ -4,7 +4,7 @@ import type { Collaboration, CollaborationEvent } from '../../shared/evil/collab
 import { taskHeadline, taskLabels } from '../../shared/task-status';
 import { Participants } from './participants';
 import { api, errorMessage } from '../lib/api';
-import { Button } from '../ui/ui';
+import { Button } from '../ui/button';
 import { ArrowBendUpLeftIcon, CaretRightIcon } from '../ui/common-icons';
 import { CommunicationCard } from './communication-card';
 import './collaboration.css';

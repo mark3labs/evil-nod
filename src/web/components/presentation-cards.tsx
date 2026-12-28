@@ -19,11 +19,10 @@ import {
   PencilSimpleIcon,
   PaperPlaneTiltIcon,
 } from '../ui/icons';
+import { ButtonLink } from '../ui/button';
 import './presentation-places.css';
 import './presentation-cards.css';
 import './action-card.css';
-
-export { CardPickContext, type CardPick };
 
 const hostLabel = (link: string) => new URL(link).hostname.replace(/^www\./, '');
 
@@ -164,12 +163,11 @@ export function CardNote({ note }: { note?: string }) {
   return note ? <p className="card-band card-note">{note}</p> : null;
 }
 
-function Chips({ badge, tags }: { badge?: string; tags?: string[] }) {
-  if (!badge && !tags?.length) return null;
+function Chips({ tags }: { tags?: string[] }) {
+  if (!tags?.length) return null;
   return (
     <span className="card-chips">
-      {badge && <span className="card-badge">{badge}</span>}
-      {tags?.map((tag, index) => (
+      {tags.map((tag, index) => (
         <span key={index} className="card-tag">
           {tag}
         </span>
@@ -523,8 +521,9 @@ function List({ visual }: { visual: Visual<'items'> }) {
                   ))}
                   {item.facts && <Facts items={item.facts} />}
                   {link && !(pick?.chosen.length === 1 && pick.chosen[0] === index) && (
-                    <a
-                      className="button button-outline button-sm card-open"
+                    <ButtonLink
+                      variant="secondary"
+                      className="card-open"
                       href={link}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -532,7 +531,7 @@ function List({ visual }: { visual: Visual<'items'> }) {
                     >
                       Open on {hostLabel(link)}
                       <ArrowSquareOutIcon size="sm" aria-hidden="true" />
-                    </a>
+                    </ButtonLink>
                   )}
                 </div>
               )}
@@ -910,17 +909,18 @@ export function FactAction({ action }: { action?: Visual<'facts'>['action'] }) {
       : 'Nod';
     return (
       <div className="card-band card-action-bar">
-        <a className="button button-outline button-sm card-action-link" href={appPath}>
+        <ButtonLink variant="secondary" className="card-action-link" href={appPath}>
           <span className="card-action-label">{action.label ?? `Open ${pageName}`}</span>
-        </a>
+        </ButtonLink>
       </div>
     );
   }
   const host = hostLabel(action.url);
   return (
     <div className="card-band card-action-bar">
-      <a
-        className="button button-outline button-sm card-action-link"
+      <ButtonLink
+        variant="secondary"
+        className="card-action-link"
         href={action.url}
         target="_blank"
         rel="noopener noreferrer"
@@ -928,7 +928,7 @@ export function FactAction({ action }: { action?: Visual<'facts'>['action'] }) {
       >
         <span className="card-action-label">{action.label ?? `Open on ${host}`}</span>
         <ArrowSquareOutIcon size="sm" aria-hidden="true" />
-      </a>
+      </ButtonLink>
       <span className="card-action-host">{host}</span>
     </div>
   );

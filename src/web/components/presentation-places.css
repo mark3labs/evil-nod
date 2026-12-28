@@ -17,26 +17,8 @@
   white-space: nowrap;
 }
 .places-view {
-  display: flex;
   flex: 0 0 auto;
   margin-inline-start: auto;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-full);
-  background: var(--fill);
-}
-.places-view .button {
-  min-height: 28px;
-  padding: 4px 10px;
-  font-size: var(--font-size-caption);
-}
-.places-view .button:is(:hover, :active):not(:disabled, [data-pressed]) {
-  background: transparent;
-}
-.places-view button.button[data-pressed] {
-  background: var(--segment-selected);
-  color: var(--color-text);
-  box-shadow: var(--shadow-sm);
 }
 .places-layout {
   display: grid;
@@ -97,7 +79,6 @@
   color: var(--color-text);
   background: var(--surface-raised);
   box-shadow: var(--shadow-sm);
-  cursor: pointer;
   font-size: var(--font-size-caption);
   font-weight: 550;
   transition:
@@ -113,8 +94,8 @@
 }
 .place-pin[aria-pressed='true'] {
   border-color: var(--accent-border);
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--brand);
+  color: var(--brand-foreground);
   z-index: 1;
 }
 .place-pin:focus-visible {

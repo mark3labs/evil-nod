@@ -79,7 +79,7 @@
   font-size: var(--font-size-caption);
 }
 .usage-forecast.is-over {
-  color: var(--link);
+  color: var(--accent);
 }
 .usage-total {
   margin: 0;
@@ -116,35 +116,8 @@
 .usage-limit-dialog {
   max-width: 400px;
 }
-.usage-limit-dialog .notice {
-  margin-top: 12px;
-}
-.usage-limit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 24px;
-}
 .usage-limit-actions > .button-ghost {
   margin-right: auto;
-}
-.usage-history-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 28px;
-}
-.usage-history-heading > .button:first-child {
-  margin-left: -10px;
-}
-.usage-history-heading > .button:last-child {
-  margin-right: -12px;
-}
-.usage-history-heading > h2 {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
 }
 .usage-load-more {
   display: flex;
@@ -176,11 +149,6 @@
 .usage-filter {
   color: var(--color-text-tertiary);
   font-size: var(--font-size-body);
-}
-.usage-filter button {
-  color: var(--color-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .vault-use.usage-row {
   grid-template-columns: minmax(0, 1fr) auto 20px;
@@ -281,19 +249,6 @@
   font-size: var(--font-size-caption);
   font-variant-numeric: tabular-nums;
 }
-.usage-log-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--link);
-  font: inherit;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-}
-.usage-log-link:hover {
-  text-decoration: underline;
-}
-
 .usage-log-rows .workspace-command-line {
   grid-column: 2 / -1;
   height: 26px;

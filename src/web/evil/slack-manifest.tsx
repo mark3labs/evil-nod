@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { SettingRow } from '../ui/setting-row';
-import { Button, Notice } from '../ui/ui';
+import { Button } from '../ui/button';
+import { Notice } from '../ui/notice';
 
 function manifest(bot: string) {
   const name = Array.from(bot.trim().replace(/\s+/g, ' ')).slice(0, 35).join('') || 'Nod bot';

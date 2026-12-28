@@ -218,7 +218,7 @@ test('channel verification keeps service failures specific and removes submitted
     let calls = 0;
     const settings = await createChannelSettings(pool, {
       ownerId: 'synthetic-verification-owner',
-      keyStore: { id: 'fixture', configured: true, getKey: async () => Buffer.alloc(32) },
+      keyStore: { configured: true, getKey: async () => Buffer.alloc(32) },
       verifier: createChatSdkSetupVerifier({
         fetch: async (url, init) => {
           calls++;
@@ -313,7 +313,7 @@ test('a newer unchanged channel status suppresses an older observation that fini
   let lastSignature: string | undefined;
   const settings = await createChannelSettings(pool, {
     ownerId: 'synthetic-owner',
-    keyStore: { id: 'fixture', configured: true, getKey: async () => Buffer.alloc(32) },
+    keyStore: { configured: true, getKey: async () => Buffer.alloc(32) },
     verifier: createChatSdkSetupVerifier({
       fetch: async () => {
         throw new Error('Channel verification was not expected.');
@@ -427,7 +427,6 @@ test(
         managedObservations.push(states);
       },
       keyStore: {
-        id: 'fixture',
         configured: true,
         getKey: async () => {
           throw new Error('Managed settings must not decrypt old credentials.');
@@ -3548,7 +3547,7 @@ test(
     let gate: Promise<void> | undefined;
     const settings = await createChannelSettings(pool, {
       ownerId: 'pair-lock-fixture',
-      keyStore: { id: 'fixture', configured: true, getKey: async () => key },
+      keyStore: { configured: true, getKey: async () => key },
       verifier: createChatSdkSetupVerifier({
         fetch: async (url) =>
           String(url).endsWith('/getMe')
@@ -3677,7 +3676,7 @@ test(
     let channels: Awaited<ReturnType<typeof createChannels>> | undefined;
     const settings = await createChannelSettings(pool, {
       ownerId: 'local-development',
-      keyStore: { id: 'fixture', configured: true, getKey: async () => key },
+      keyStore: { configured: true, getKey: async () => key },
       verifier: createChatSdkSetupVerifier(),
       apply: async (environment) =>
         channels!.replaceTransport(createChatSdkTransport(pool, environment)),
@@ -3748,7 +3747,6 @@ test(
     });
     const threadId = await createFixtureTables(pool, 'local-development');
     const base = `https://api.telegram.org/bot${token}`;
-    const updates: { update_id: number }[] = [];
     const sent: Record<string, unknown>[] = [];
     t.mock.method(
       globalThis,
@@ -3765,11 +3763,6 @@ test(
         if (url === `${base}/getWebhookInfo`)
           return Response.json({ ok: true, result: { url: '' } });
         if (url === `${base}/setWebhook`) return Response.json({ ok: true, result: true });
-        if (url === `${base}/getUpdates`)
-          return Response.json({
-            ok: true,
-            result: updates.filter((update) => update.update_id >= Number(body.offset)),
-          });
         if (url.startsWith(`${base}/send`)) {
           sent.push(body);
           return Response.json({
@@ -3792,7 +3785,7 @@ test(
     const observedChannels: ChannelConnectionObservation[][] = [];
     const settings = await createChannelSettings(pool, {
       ownerId: 'local-development',
-      keyStore: { id: 'fixture', configured: true, getKey: async () => key },
+      keyStore: { configured: true, getKey: async () => key },
       verifier: createChatSdkSetupVerifier(),
       apply: async (environment) =>
         channels!.replaceTransport(createChatSdkTransport(pool, environment)),
@@ -5134,6 +5127,199 @@ test(
           (await pool.query('SELECT channel FROM turns WHERE id=$1', [turnId])).rows[0].channel,
         ])
           assert.equal(value.includes(secret), false, secret);
+    } finally {
+      await channels.close();
+    }
+  },
+);
+
+test(
+  'Telegram refusals resend only the refused part, also after a restart, and an unclear, final or too long failure is told once and never resent',
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 30_000 },
+  async (t) => {
+    const { pool, receive, create, transport, schedulesFor, run, notices } =
+      await scheduledRunFixture(t);
+    const accepted: string[] = [];
+    const answers: Array<{ status: number; body: object } | 'accept'> = [];
+    let attempts = 0;
+    t.mock.method(
+      globalThis,
+      'fetch',
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const target = input instanceof Request ? input.url : String(input);
+        if (target.endsWith('/getMe'))
+          return Response.json({
+            ok: true,
+            result: { id: 987, is_bot: true, first_name: 'Fixture', username: 'fixture_bot' },
+          });
+        assert.match(target, /\/sendMessage$/);
+        attempts++;
+        const answer = answers.shift() ?? 'accept';
+        if (answer !== 'accept') return Response.json(answer.body, { status: answer.status });
+        accepted.push(JSON.parse(String(init?.body)).text);
+        return Response.json({
+          ok: true,
+          result: {
+            message_id: accepted.length + 500,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: 123456, type: 'private' },
+            text: 'Fixture accepted',
+          },
+        });
+      },
+    );
+    const refusal = (code: number, description: string, retryAfter?: number) => ({
+      status: code,
+      body: {
+        ok: false,
+        error_code: code,
+        description,
+        ...(retryAfter === undefined ? {} : { parameters: { retry_after: retryAfter } }),
+      },
+    });
+    const telegram = createChatSdkTransport(pool, {
+      TELEGRAM_ENABLED: 'true',
+      TELEGRAM_BOT_TOKEN: '987:fixture-not-live',
+      TELEGRAM_ALLOWED_USER_ID: '123456',
+      TELEGRAM_WEBHOOK_SECRET_TOKEN: 'fixture-secret-long-enough',
+    });
+    t.after(() => telegram.close());
+    transport.post = (input) =>
+      telegram.post({ ...input, accountId: '987', threadId: 'telegram:123456' });
+    let versions = 0;
+    let stored = true;
+    transport.channels[0]!.supportsAttachments = true;
+    const options: Parameters<typeof create>[0] = {
+      resolveAttachments: async () => {
+        if (!stored) throw new Error('Synthetic file was deleted.');
+        return [
+          {
+            name: 'synthetic.pdf',
+            mimeType: 'application/pdf',
+            size: 3,
+            read: async () => Buffer.from('pdf'),
+          },
+        ];
+      },
+      present: async (_threadId, input) => {
+        if (input.kind !== 'delivery') return '';
+        if (input.files) return `${input.files.join()} stayed in Nod`;
+        return `${`${'x'.repeat(3000)}\n\n`.repeat(versions++)}${input.text}`;
+      },
+    };
+    let channels = await create(options);
+    const restart = async () => {
+      await channels.close();
+      channels = await create(options);
+    };
+    const outbox = async () =>
+      (
+        await pool.query(
+          `SELECT o.state,o.reason,cardinality(o.provider_message_ids) AS parts
+           FROM channel_outbox o JOIN messages m ON m.id=o.message_id ORDER BY m.created_at,m.id`,
+        )
+      ).rows;
+    try {
+      receive('111', 'owner-wrote', 'synthetic-chat');
+      await channels.drain();
+      const schedules = await schedulesFor(
+        (client) => channels.ownerChannel(client),
+        () => channels.paired(),
+      );
+      const delivery = async (scheduleId: string) =>
+        (await schedules.history({ scheduleId })).runs[0]!.delivery;
+
+      const long = `${'a'.repeat(3000)}\n\n${'b'.repeat(3000)}`;
+      answers.push('accept', refusal(429, 'Too Many Requests: retry after 60', 60));
+      const brief = await run(schedules, 'Synthetic long brief', long);
+      await channels.drain();
+      assert.deepEqual(accepted.splice(0), ['a'.repeat(3000)]);
+      assert.deepEqual(await outbox(), [{ state: 'pending', reason: 'service_refused', parts: 1 }]);
+      assert.equal((await delivery(brief.scheduleId))!.result, 'waiting');
+      await run(schedules, 'Synthetic later brief', 'Later');
+      await channels.drain();
+      assert.equal(attempts, 2);
+      await restart();
+      await channels.drain();
+      assert.equal(attempts, 2);
+      await pool.query('UPDATE channel_outbox SET retry_at=now() WHERE retry_at>now()');
+      await channels.drain();
+      assert.deepEqual(accepted.splice(0), ['b'.repeat(3000), 'Later']);
+      assert.equal((await delivery(brief.scheduleId))!.result, 'sent');
+      assert.deepEqual(await notices(), []);
+
+      answers.push('accept', refusal(429, 'Too Many Requests: retry after 1', 0.05));
+      const reworded = await run(schedules, 'Synthetic reworded brief', long);
+      await pool.query('UPDATE messages SET attachments=$2 WHERE turn_id=$1', [
+        reworded.turnId,
+        JSON.stringify([{ id: randomUUID() }]),
+      ]);
+      await channels.drain();
+      stored = false;
+      await restart();
+      await sleep(80);
+      await channels.drain();
+      assert.deepEqual(accepted.splice(0), [
+        'a'.repeat(3000),
+        'b'.repeat(3000),
+        'synthetic\\.pdf stayed in Nod',
+      ]);
+      assert.equal(
+        (await pool.query('SELECT 1 FROM channel_outbox WHERE prepared IS NOT NULL')).rowCount,
+        0,
+      );
+
+      attempts = 0;
+      answers.push({
+        status: 502,
+        body: { ok: false, error_code: 502, description: 'Bad Gateway' },
+      });
+      const unclear = await run(schedules, 'Synthetic unclear brief', 'Unclear');
+      await channels.drain();
+      await channels.drain();
+      assert.equal(attempts, 1);
+      assert.equal((await delivery(unclear.scheduleId))!.result, 'not_confirmed');
+      answers.push(refusal(403, 'Forbidden: bot was blocked by the user'));
+      const blocked = await run(schedules, 'Synthetic blocked brief', 'Blocked');
+      await channels.drain();
+      await channels.drain();
+      assert.equal(attempts, 2);
+      assert.deepEqual(await delivery(blocked.scheduleId), {
+        target: 'telegram',
+        result: 'blocked',
+        reason: 'service_refused',
+      });
+      assert.deepEqual(await notices(), [
+        '“Synthetic unclear brief” ran, but Telegram didn’t confirm that its result arrived. It’s here in Nod.',
+        '“Synthetic blocked brief” ran, but its result didn’t reach Telegram: Forbidden: bot was blocked by the user (HTTP 403). It’s here in Nod.',
+      ]);
+
+      attempts = 0;
+      for (let count = 0; count < 9; count++) answers.push(refusal(429, 'Too Many Requests', 0));
+      const limited = await run(schedules, 'Synthetic limited brief', 'Limited');
+      for (let count = 0; count < 9; count++) await channels.drain();
+      assert.equal(attempts, 5);
+      assert.equal((await delivery(limited.scheduleId))!.result, 'blocked');
+      assert.deepEqual(accepted, []);
+      assert.equal((await notices()).length, 3);
+
+      attempts = 0;
+      answers.splice(0, answers.length, refusal(429, 'Too Many Requests', 901));
+      const tooLong = await run(schedules, 'Synthetic too long brief', 'Too long');
+      await channels.drain();
+      await channels.drain();
+      assert.equal(attempts, 1);
+      assert.equal((await delivery(tooLong.scheduleId))!.result, 'blocked');
+      assert.deepEqual((await notices()).slice(3), [
+        '“Synthetic too long brief” ran, but its result didn’t reach Telegram: Too Many Requests (HTTP 429). It’s here in Nod.',
+      ]);
+      answers.push(refusal(429, 'Too Many Requests', 900));
+      const longest = await run(schedules, 'Synthetic longest wait brief', 'Longest wait');
+      await channels.drain();
+      await channels.drain();
+      assert.equal(attempts, 2);
+      assert.equal((await delivery(longest.scheduleId))!.result, 'waiting');
+      assert.equal((await notices()).length, 4);
     } finally {
       await channels.close();
     }

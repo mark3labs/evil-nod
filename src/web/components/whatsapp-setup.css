@@ -197,12 +197,12 @@
 }
 
 .whatsapp-panel[data-attention] .whatsapp-viewfinder {
-  color: var(--primary);
+  color: var(--brand);
 }
 
 .whatsapp-pill[data-attention] {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--brand);
+  color: var(--brand-foreground);
   font-weight: 500;
 }
 
@@ -251,12 +251,6 @@
   text-align: center;
 }
 
-.whatsapp-setup-hint a,
-.whatsapp-setup-link {
-  color: var(--color-text);
-  font-size: var(--font-size-body);
-}
-
 .whatsapp-setup-footer {
   display: flex;
   gap: 8px;
@@ -286,7 +280,6 @@
   border: 1px solid var(--border);
   border-radius: var(--input-radius);
   background: #fff;
-  line-height: 0;
 }
 
 .whatsapp-setup-qr svg {
@@ -334,16 +327,4 @@
 
 .whatsapp-number strong {
   font-weight: 500;
-}
-
-.whatsapp-number button,
-.whatsapp-setup-hint button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 500;
-  text-decoration: underline;
-  cursor: pointer;
 }

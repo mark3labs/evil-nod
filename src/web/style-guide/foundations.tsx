@@ -4,7 +4,7 @@ import { NodGlyph } from '../ui/motion';
 import { BotAvatar, NodAvatar } from '../components/bot-avatar';
 import { ServiceLogo } from '../components/service-logo';
 import { FileGlyph } from '../components/attachment-glyph';
-import { Section, Grid, Cell } from './parts';
+import { Cell, Grid, Section } from './parts';
 
 const paletteToken = /^--(white|black|brand-pink|gray-\d+|pink-\d+)$/;
 const paletteFamilies = [
@@ -49,9 +49,9 @@ const semanticGroups = [
     'Backgrounds',
     /^--(surface-|composer-background|color-bg-|fill|scrim|image-overlay|selection|dot-grid|glass)/,
   ],
-  ['Text', /^--(color-text|placeholder|select-chevron|link|on-solid|image-foreground)/],
+  ['Text', /^--(color-text|placeholder|on-solid|image-foreground)/],
   ['Borders and focus', /^--(base$|border|accent-border|ring|focus-)/],
-  ['Accent and primary', /^--(accent|primary|chat-sent)/],
+  ['Primary, brand and accent', /^--(primary|brand|accent|chat-sent)/],
   ['Controls', /^--(control|segment|input|switch)/],
   ['Status', /^--(destructive|error|success|warning|info)/],
   ['Charts', /^--chart-/],
@@ -278,53 +278,38 @@ const files = [
   ['report.pdf', 'application/pdf'],
   ['workflow.n8n.json', 'application/json'],
 ] as const;
-export function FoundationsPage() {
+
+export function ColourPage() {
   return (
     <>
-      <Section id="tokens" source="theme.css">
+      <Section title="Tokens">
         <ColourTokens />
       </Section>
-
-      <Section id="surfaces" source="theme.css">
+      <Section title="Surfaces">
         <Surfaces />
       </Section>
-
-      <Section id="fills" source="theme.css">
+      <Section title="Fills">
         <Fills />
       </Section>
-
-      <Section id="borders" source="theme.css">
+      <Section title="Borders">
         <Borders />
       </Section>
+    </>
+  );
+}
 
-      <Section id="text-sizes" source="theme.css">
-        <TextSizes />
-      </Section>
+export function TextSizesPage() {
+  return (
+    <Section>
+      <TextSizes />
+    </Section>
+  );
+}
 
-      <Section id="brand" source="brand.tsx · motion.tsx">
-        <Grid>
-          <Cell label="BrandMark">
-            <BrandMark />
-          </Cell>
-          <Cell label="BrandMark small">
-            <BrandMark small />
-          </Cell>
-          {(['idle', 'thinking', 'still', 'bounce'] as const).map((mode) => (
-            <Cell key={mode} label={`NodGlyph ${mode}`}>
-              <NodGlyph size={48} mode={mode} />
-            </Cell>
-          ))}
-          <Cell label="NodGlyph progress 40%">
-            <NodGlyph size={48} mode="bounce" progress={0.4} />
-          </Cell>
-          <Cell label="NodGlyph waiting">
-            <NodGlyph size={48} mode="bounce" progress={0.4} waiting />
-          </Cell>
-        </Grid>
-      </Section>
-
-      <Section id="avatars" source="bot-avatar.tsx">
-        <h3>NodAvatar</h3>
+export function AvatarsPage() {
+  return (
+    <>
+      <Section title="NodAvatar">
         <Grid>
           {(['sm', 'md', 'lg'] as const).map((size) => (
             <Cell key={size} label={size}>
@@ -332,7 +317,8 @@ export function FoundationsPage() {
             </Cell>
           ))}
         </Grid>
-        <h3>BotAvatar</h3>
+      </Section>
+      <Section title="BotAvatar">
         <Grid>
           {(['sm', 'md', 'lg', 'hero'] as const).map((size) => (
             <Cell key={size} label={`letter · ${size}`}>
@@ -347,9 +333,14 @@ export function FoundationsPage() {
           </Cell>
         </Grid>
       </Section>
+    </>
+  );
+}
 
-      <Section id="logos" source="service-logo.tsx · attachment-glyph.tsx">
-        <h3>ServiceLogo</h3>
+export function LogosPage() {
+  return (
+    <>
+      <Section title="ServiceLogo">
         <Grid>
           {['gmail', 'googlecalendar', 'googledrive', 'discord'].map((slug) => (
             <Cell key={slug} label={slug}>
@@ -360,7 +351,8 @@ export function FoundationsPage() {
             <ServiceLogo slug="not-a-service" size="xl" />
           </Cell>
         </Grid>
-        <h3>FileGlyph</h3>
+      </Section>
+      <Section title="FileGlyph">
         <Grid>
           {files.map(([fileName, mimeType]) => (
             <Cell key={fileName} label={fileName}>
@@ -370,5 +362,31 @@ export function FoundationsPage() {
         </Grid>
       </Section>
     </>
+  );
+}
+
+export function BrandPage() {
+  return (
+    <Section>
+      <Grid>
+        <Cell label="BrandMark">
+          <BrandMark />
+        </Cell>
+        <Cell label="BrandMark small">
+          <BrandMark small />
+        </Cell>
+        {(['idle', 'thinking', 'still', 'bounce'] as const).map((mode) => (
+          <Cell key={mode} label={`NodGlyph ${mode}`}>
+            <NodGlyph size={48} mode={mode} />
+          </Cell>
+        ))}
+        <Cell label="NodGlyph progress 40%">
+          <NodGlyph size={48} mode="bounce" progress={0.4} />
+        </Cell>
+        <Cell label="NodGlyph waiting">
+          <NodGlyph size={48} mode="bounce" progress={0.4} waiting />
+        </Cell>
+      </Grid>
+    </Section>
   );
 }

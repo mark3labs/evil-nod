@@ -1,6 +1,6 @@
 .dialog-content.meet-nods {
   width: min(520px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  max-height: calc(var(--dialog-viewport-height) - 32px);
   padding: 0;
   overflow: auto;
   border-radius: 28px;
@@ -128,12 +128,6 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-}
-.meet-nods-actions .button-primary {
-  min-height: 48px;
-  padding: 14px 32px;
-  border-radius: var(--radius-full);
-  font-size: var(--font-size-body);
 }
 .meet-nods-actions .button-ghost {
   color: var(--color-text-tertiary);

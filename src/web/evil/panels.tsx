@@ -5,10 +5,11 @@ import {
   type PermissionContext,
 } from '../../shared/evil/permissions';
 import { navigate } from '../lib/navigation';
-import { Switch } from '../ui/check-controls';
+import { Switch } from '../ui/switch';
 import Select from '../ui/select';
 import { SettingRow } from '../ui/setting-row';
-import { Button, SearchField } from '../ui/ui';
+import { Button } from '../ui/button';
+import { SearchField } from '../ui/search-field';
 import {
   changePolicy,
   coverage,

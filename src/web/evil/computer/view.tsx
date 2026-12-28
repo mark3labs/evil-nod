@@ -1,4 +1,5 @@
-import { Button, Notice } from '../../ui/ui';
+import { Button } from '../../ui/button';
+import { Notice } from '../../ui/notice';
 import { Component, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AppState, ArtifactEntry } from '../../../shared/contracts';
 import type { ComputerEvent } from '../../../shared/evil/computer';

@@ -3,15 +3,10 @@ import type { Collaboration, CollaborationRule, Mode } from '../../shared/evil/c
 import { api, ApiError, errorMessage } from '../lib/api';
 import { ChatBots, type Bot } from '../lib/bots';
 import Select from '../ui/select';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  Loading,
-  Notice,
-} from '../ui/ui';
+import { Button } from '../ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
 import './collaboration-settings.css';
 
 const endpoint = '/api/evil/collaboration';

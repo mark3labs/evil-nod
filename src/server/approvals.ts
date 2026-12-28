@@ -53,7 +53,6 @@ export interface ApprovalWork {
 
 export interface ApprovalDescription {
   turn: TurnRef;
-  channel?: string;
   action: string;
   args: Record<string, unknown>;
   details?: Record<string, unknown>;
@@ -359,7 +358,6 @@ export async function createApprovals(
     args: Record<string, unknown>,
     expectedRevision?: number,
     client?: PoolClient,
-    answered?: boolean,
   ) => Promise<void>,
   interpret?: (reply: string, signal?: AbortSignal) => Promise<boolean | undefined>,
   describe?: (
@@ -701,14 +699,12 @@ export async function createApprovals(
         if (pending)
           return {
             cached: false as const,
-            approval: pending,
             question: pending.question as string,
           };
       }
       return {
         authorMessageId,
         source: current.source,
-        channel: current.channel,
         repeatedScope,
         ...(describing ? { work: await workOf(client, current.task_id, schedule) } : {}),
       };
@@ -790,7 +786,6 @@ export async function createApprovals(
           (await describe!(
             {
               turn: { ...turn },
-              ...(replacesInstruction && instructionChange ? { channel: existing.channel } : {}),
               action,
               args: JSON.parse(encoded),
               ...(details || (replacesInstruction && instructionChange)
@@ -855,29 +850,27 @@ export async function createApprovals(
         "INSERT INTO messages(id,owner_id,thread_id,turn_id,role,text,bot_id) VALUES($1,$2,$3,$4,'assistant',$5,$6)",
         [messageId, ownerId, turn.threadId, turn.turnId, question, botId],
       );
-      const approval = (
-        await client.query(
-          "INSERT INTO approvals(id,owner_id,thread_id,turn_id,action,args,status,source_message_id,confirmation_message_id,expected_revision,details,title,instruction_change,decline,card_question) VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9,$10::jsonb,$11,$12::jsonb,$13,$14) RETURNING *",
-          [
-            randomUUID(),
-            ownerId,
-            turn.threadId,
-            turn.turnId,
-            action,
-            snapshot,
-            inspected.authorMessageId,
-            messageId,
-            expectedRevision ?? null,
-            details ?? null,
-            title ?? null,
-            instructionChange ? JSON.stringify(instructionChange) : null,
-            decline ?? null,
-            cardQuestion?.trim() || null,
-          ],
-        )
-      ).rows[0];
+      await client.query(
+        "INSERT INTO approvals(id,owner_id,thread_id,turn_id,action,args,status,source_message_id,confirmation_message_id,expected_revision,details,title,instruction_change,decline,card_question) VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9,$10::jsonb,$11,$12::jsonb,$13,$14)",
+        [
+          randomUUID(),
+          ownerId,
+          turn.threadId,
+          turn.turnId,
+          action,
+          snapshot,
+          inspected.authorMessageId,
+          messageId,
+          expectedRevision ?? null,
+          details ?? null,
+          title ?? null,
+          instructionChange ? JSON.stringify(instructionChange) : null,
+          decline ?? null,
+          cardQuestion?.trim() || null,
+        ],
+      );
       options.signal?.throwIfAborted();
-      return { cached: false as const, approval, question, source: inspected.source };
+      return { cached: false as const, question, source: inspected.source };
     };
     const proposal = await transaction(
       async (client) => {
@@ -1076,7 +1069,6 @@ export async function createApprovals(
           selected.args,
           selected.expected_revision ?? undefined,
           client,
-          true,
         );
       })().then(
         () => undefined,

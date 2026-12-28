@@ -1,5 +1,4 @@
 .editor-formatting {
-  z-index: 300;
   max-width: calc(100vw - 24px);
   width: max-content;
   display: flex;
@@ -74,10 +73,6 @@
   border-radius: var(--menu-item-radius);
   text-align: left;
   font-size: var(--font-size-body);
-}
-.editor-style-menu button[aria-checked='true'] {
-  background: var(--fill-selected);
-  color: var(--accent);
 }
 .editor-style-menu button > svg:last-child {
   margin-left: auto;

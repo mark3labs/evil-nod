@@ -3,6 +3,7 @@
   flex-direction: column;
   align-self: stretch;
   min-width: 0;
+  max-width: 680px;
   margin-top: 8px;
   overflow: hidden;
   border: 1px solid var(--border-light);
@@ -55,7 +56,7 @@
 .action-card-error {
   flex: 1 1 100%;
   margin: 0;
-  color: var(--destructive);
+  color: var(--error);
   font-size: var(--font-size-caption);
   line-height: 1.5;
   text-align: right;
@@ -128,8 +129,7 @@
   margin: 0;
   font-weight: 600;
 }
-.choice-card-title .message-text strong,
-.chat-page .message .choice-card-title .message-text strong {
+.choice-card-title .message-text strong {
   font-weight: 600;
 }
 .choice-card-list {
@@ -225,7 +225,7 @@
   pointer-events: none;
 }
 .choice-card-row[data-chosen] {
-  background: color-mix(in srgb, var(--primary) 6%, transparent);
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
 }
 button.choice-card-row {
   cursor: pointer;
@@ -253,8 +253,8 @@ button.choice-card-row[data-readonly] {
   font-weight: 500;
 }
 .choice-card-badge[data-on] {
-  color: var(--primary-foreground);
-  background: var(--primary);
+  color: var(--brand-foreground);
+  background: var(--brand);
   box-shadow: none;
 }
 .choice-card-chosen {
@@ -263,7 +263,7 @@ button.choice-card-row[data-readonly] {
 .choice-card-error {
   flex: 1 1 100%;
   margin: 0;
-  color: var(--destructive);
+  color: var(--error);
   font-size: var(--font-size-caption);
   line-height: 1.5;
   text-align: right;
@@ -282,7 +282,7 @@ button.choice-card-row[data-readonly] {
   }
 }
 @media (max-width: 640px), (any-pointer: coarse) {
-  :is(.action-card-actions .button, .choice-card-done, .choice-card-skip) {
+  :is(.choice-card-done, .choice-card-skip) {
     min-height: 44px;
   }
 }
@@ -309,12 +309,6 @@ button.choice-card-row[data-readonly] {
 .code-card-hint svg {
   flex: none;
   margin-top: 2px;
-}
-.action-card {
-  max-width: 680px;
-}
-.message-body > .action-card {
-  margin-top: 0;
 }
 
 .action-card-body:has(> .action-card-fields) {
@@ -366,11 +360,7 @@ button.choice-card-row[data-readonly] {
 .action-card button {
   transition: none;
 }
-.message-body > * + .action-card {
-  margin-top: 12px;
-}
-.choice-card-title .message-text code,
-.chat-page .message .choice-card-title .message-text code {
+.choice-card-title .message-text code {
   padding: 0;
   background: none;
   font: inherit;

@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConnectorPolicy, ConnectorSummary } from '../../shared/evil/connectors';
 import { api, ApiError, errorMessage, post } from '../lib/api';
-import { Checkbox, Switch } from '../ui/check-controls';
+import { Checkbox } from '../ui/checkbox';
+import { Switch } from '../ui/switch';
 import Select from '../ui/select';
 import { SettingRow } from '../ui/setting-row';
-import { Button, Field, Input, Loading, Notice } from '../ui/ui';
+import { Button } from '../ui/button';
+import { Field } from '../ui/field';
+import { Input } from '../ui/input';
+import { Loading } from '../ui/loading';
+import { Notice } from '../ui/notice';
 import { SlackManifest } from './slack-manifest';
 import './connectors.css';
 

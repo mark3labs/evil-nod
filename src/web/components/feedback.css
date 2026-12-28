@@ -50,12 +50,11 @@
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
-  background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--font-size-body);
   white-space: nowrap;
 }
-.feedback-category-option.selected {
+.feedback-category-option[data-pressed] {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -87,11 +86,6 @@
   font-size: var(--font-size-body);
   color: var(--color-text-tertiary);
 }
-.feedback-dialog .field {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-}
 .feedback-composer {
   overflow: hidden;
   border: 1px solid var(--border);
@@ -99,7 +93,7 @@
   background: var(--input-background);
 }
 .feedback-composer:focus-within {
-  border-color: var(--ring);
+  border-color: var(--border-active);
 }
 .feedback-dialog .feedback-editor {
   width: 100%;
@@ -115,7 +109,6 @@
   color: var(--color-text);
 }
 .feedback-length-error {
-  margin: 0;
   padding: 0 14px 12px;
   color: var(--error);
   font-size: var(--font-size-body);
@@ -134,24 +127,12 @@
   color: var(--color-text-secondary);
   border-radius: 6px;
 }
-.feedback-composer-toolbar > span {
-  font-size: var(--font-size-caption);
-  color: var(--color-text-tertiary);
-}
 .feedback-dialog .feedback-editor:focus-visible {
   outline: none;
 }
-.feedback-text-action {
-  font-size: var(--font-size-body);
-  color: var(--accent);
-  background: transparent;
-  padding: 0;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .feedback-toast {
   position: fixed;
-  z-index: 60;
+  z-index: 1;
   right: 24px;
   bottom: 24px;
   display: flex;
@@ -174,7 +155,6 @@
   padding: 4px;
   margin-left: 12px;
   color: var(--color-text-tertiary);
-  background: transparent;
   border-radius: 4px;
 }
 .feedback-send-notice {
@@ -191,19 +171,13 @@
 .feedback-body + .feedback-send-notice {
   margin-top: 12px;
 }
-.feedback-send-notice .feedback-text-action {
+.feedback-send-notice .text-link {
   justify-self: start;
-  color: inherit;
 }
 .feedback-category-option:focus-visible,
-.feedback-text-action:focus-visible,
 .feedback-toast button:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
-}
-.feedback-send-notice a {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 @media (max-width: 480px) {
   .feedback-header {

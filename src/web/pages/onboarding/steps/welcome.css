@@ -48,17 +48,9 @@
   line-height: 1.5;
   text-align: center;
 }
-.ob .ob-welcome-note a.ob-link,
-.ob .ob-welcome-note a.ob-link:hover {
-  color: inherit;
-}
-
 @media (max-width: 600px) {
   .ob-welcome {
     padding: 16px 24px 24px;
-  }
-  .ob-welcome-content {
-    gap: 28px;
   }
   .ob-welcome-wordmark {
     gap: 12px;
@@ -116,12 +108,6 @@
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ob-welcome-point {
-    animation: none;
   }
 }
 

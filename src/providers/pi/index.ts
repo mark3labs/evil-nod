@@ -1205,10 +1205,7 @@ export function createPiAgent(options: {
                     };
                   }
                 }
-              } catch {
-                compactModel = selected;
-                compactStream = session.agent.streamFunction;
-              }
+              } catch {}
               const ledgerMessages = [
                 ...convertToLlm(preparation.messagesToSummarize),
                 ...convertToLlm(preparation.turnPrefixMessages),
@@ -1237,7 +1234,6 @@ export function createPiAgent(options: {
                 } catch (lightError) {
                   if (compactModel === selected || signal.aborted) throw lightError;
                   compactModel = selected;
-                  compactStream = session.agent.streamFunction;
                   result = await runCompact(selected, session.agent.streamFunction);
                 }
                 return {

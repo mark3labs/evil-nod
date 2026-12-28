@@ -48,8 +48,8 @@
   padding: 10px 16px;
   justify-content: space-between;
   flex-wrap: wrap;
-  background: color-mix(in srgb, var(--color-bg-raised) 72%, transparent);
-  border-bottom: 1px solid var(--color-border-secondary);
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 .ec-identity {
   display: flex;
@@ -72,8 +72,8 @@
   min-width: 0;
   max-width: 225px;
   color: inherit;
-  background: var(--color-bg-raised);
-  border: 1px solid var(--color-border-secondary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
   border-radius: var(--control-radius);
   padding: 7px;
   text-overflow: ellipsis;
@@ -115,11 +115,11 @@
 }
 .ec-header button[aria-pressed='true'] {
   color: var(--ec-violet);
-  background: var(--color-bg-raised);
+  background: var(--surface-raised);
 }
 .ec-header .ec-pill {
   border-radius: 999px;
-  background: var(--color-bg-raised);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-menu);
   padding-inline: 13px;
   font-size: 13px;
@@ -263,7 +263,7 @@
 .ec-line,
 .ec-files > button {
   padding: 10px 16px;
-  border-bottom: 1px solid var(--color-border-tertiary);
+  border-bottom: 1px solid var(--border-light);
   overflow-wrap: anywhere;
 }
 .ec-row {
@@ -340,7 +340,7 @@
 }
 .evil-view-split {
   flex: 0 0 48%;
-  border-left: 1px solid var(--color-border-secondary);
+  border-left: 1px solid var(--border);
 }
 @media (max-width: 1149px) {
   .workspace-body:has(> .evil-view-split) > .main-workspace {

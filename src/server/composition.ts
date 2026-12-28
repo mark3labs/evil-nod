@@ -74,8 +74,11 @@ import { localeRegion, timeZoneRegion } from '../shared/date-locale.ts';
 import type { ObservationProvider, ObservationSource } from '../ports/proactivity.ts';
 import {
   ScheduledAppReadError,
+  ScheduledEmailError,
   awaitScheduledReadRetry,
   randomScheduledReadRetryDelayMs,
+  refusedBeforeForwarding,
+  sendsEmail,
   connectionCode,
   type IntegrationProvider,
 } from '../ports/integrations.ts';
@@ -183,7 +186,7 @@ import {
 import { localArtifacts } from './artifacts.ts';
 import { memoryFileName, memoryMarkdown } from '../shared/memory-export.ts';
 import { channelReplyBot, createChannels } from './channels.ts';
-import { channelConnected, createPhoneOffer } from './phone-offer.ts';
+import { createPhoneOffer } from './phone-offer.ts';
 import { createSleepNotice } from './sleep-notice.ts';
 import { createChannelSettings, managedChannelEnvironment } from './channel-settings.ts';
 import { createChannelMedia } from './channel-media.ts';
@@ -250,7 +253,6 @@ import {
   startThreadWorkers,
   stopSignal,
   abortTurns,
-  stopThread,
   stopThreadWorkers,
   sweepTurns,
   turnStreamedReply,
@@ -307,7 +309,6 @@ export interface ApplicationAdapters {
   trustModel?: 'selected' | 'llm' | 'decision';
   trustDecisions?: DecisionModel;
   trustCurator?: MemoryCurator;
-  messaging?: MessagingTransport;
   linkPreviews?: LinkPreviewProvider;
   flights?: FlightSearch;
   feedback?: FeedbackDelivery;
@@ -919,6 +920,24 @@ function transientAppFailure(error: unknown): { coded: boolean } | undefined {
       : status === 429 || (status >= 500 && status <= 599);
   if (!transient) return undefined;
   return { coded: connectionCode(failure.data.code) !== undefined };
+}
+
+function emailNotSent(error: unknown) {
+  const failure = z
+    .object({
+      upstreamStatus: z.number().optional(),
+      status: z.number().optional(),
+      code: z.string().optional(),
+      notRun: z.boolean().optional(),
+    })
+    .safeParse(error);
+  if (!failure.success) return false;
+  const status = failure.data.upstreamStatus ?? failure.data.status;
+  return (
+    failure.data.notRun === true ||
+    refusedBeforeForwarding(failure.data.code) ||
+    (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 409)
+  );
 }
 
 const devTools = developmentMode && !desktopMode;
@@ -3279,6 +3298,7 @@ async function initializeApplication(
           input: Record<string, unknown>,
           binding: string | undefined,
           work: 'read' | 'background' | 'action',
+          validate?: (client: import('pg').PoolClient) => Promise<void>,
         ) => {
           try {
             return await integrations.execute(
@@ -3291,6 +3311,43 @@ async function initializeApplication(
               work,
             );
           } catch (error) {
+            if (scheduled && work === 'action' && sendsEmail(action)) {
+              if (options.signal?.aborted) throw error;
+              const emailFailure = (cause: unknown) =>
+                new ScheduledEmailError(
+                  safeIntegrationFailure(cause, 2_000),
+                  emailNotSent(cause),
+                  Boolean(transientAppFailure(cause)),
+                );
+              const fenceToken = runningTurnFence(turn.turnId);
+              if (!emailNotSent(error) || !transientAppFailure(error) || fenceToken === undefined)
+                throw emailFailure(error);
+              await awaitScheduledReadRetry(
+                adapters.scheduledReadRetryDelayMs?.() ?? randomScheduledReadRetryDelayMs(),
+                options.signal,
+              );
+              try {
+                return await integrations.execute(
+                  ownerId,
+                  action,
+                  input,
+                  turn,
+                  options.signal,
+                  binding,
+                  'read',
+                  false,
+                  () =>
+                    withTurnLock(
+                      { turnId: turn.turnId, signal: options.signal, fenceToken },
+                      async (client) => {
+                        await validate?.(client);
+                      },
+                    ),
+                );
+              } catch (resent) {
+                throw options.signal?.aborted ? resent : emailFailure(resent);
+              }
+            }
             const interactiveFailure =
               work === 'read' && action !== 'SEARCH_TOOLS' ? transientAppFailure(error) : undefined;
             if (
@@ -3488,49 +3545,51 @@ async function initializeApplication(
           signal: options.signal,
           httpDetails: connectedDetails,
         });
-        const result = await approvals.request(turn, action, prepared, {
-          allowed: !verdict.confirm,
-          ...(verdict.confirm ? {} : { basis: verdict.basis }),
-          admit: options.admit,
-          signal: options.signal,
-          validate: async (client) => {
-            if (permission) {
-              await permission.validate(client);
-              if (
-                (await integrations.binding(permission.connectionId, client)) !== permission.binding
-              )
-                throw Object.assign(
-                  new Error(
-                    `This connected account changed before ${verdict.confirm ? 'confirmation' : 'execution'}.`,
-                  ),
-                  {
-                    notRun: true,
-                  },
-                );
-            }
-            if (confirmationSession.verifiedInstructionRevision)
-              await validateInstructionRevision(
-                client,
-                ownerId,
-                confirmationSession.verifiedInstructionRevision,
-              );
+        const validate = async (client: import('pg').PoolClient) => {
+          if (permission) {
+            await permission.validate(client);
             if (
-              confirmationSession.connected &&
-              (await discovered.binding(String(prepared.connectionId), client)) !==
-                confirmationSession.connected.verifiedBinding
+              (await integrations.binding(permission.connectionId, client)) !== permission.binding
             )
               throw Object.assign(
                 new Error(
                   `This connected account changed before ${verdict.confirm ? 'confirmation' : 'execution'}.`,
                 ),
-                { notRun: true },
+                {
+                  notRun: true,
+                },
               );
-          },
+          }
+          if (confirmationSession.verifiedInstructionRevision)
+            await validateInstructionRevision(
+              client,
+              ownerId,
+              confirmationSession.verifiedInstructionRevision,
+            );
+          if (
+            confirmationSession.connected &&
+            (await discovered.binding(String(prepared.connectionId), client)) !==
+              confirmationSession.connected.verifiedBinding
+          )
+            throw Object.assign(
+              new Error(
+                `This connected account changed before ${verdict.confirm ? 'confirmation' : 'execution'}.`,
+              ),
+              { notRun: true },
+            );
+        };
+        const result = await approvals.request(turn, action, prepared, {
+          allowed: !verdict.confirm,
+          ...(verdict.confirm ? {} : { basis: verdict.basis }),
+          admit: options.admit,
+          signal: options.signal,
+          validate,
           run: async () => {
             const result = await executeApp(
               prepared,
               confirmationSession.executionBinding ?? permission?.binding,
               !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action',
+              validate,
             );
             await ledger.action(
               turn.turnId,
@@ -3786,56 +3845,52 @@ async function initializeApplication(
   triage.registerRoutes(app);
   let channelSettings: Awaited<ReturnType<typeof createChannelSettings>> | undefined;
   let lastChannelObservation: { consentVersion: number; signature: string } | undefined;
-  if (options.channels !== false && (adapters.messaging || adapters.messagingSetup)) {
+  if (options.channels !== false && adapters.messagingSetup) {
     const setup = adapters.messagingSetup;
-    if (setup) {
-      channelSettings = await createChannelSettings(pool, {
-        ownerId,
-        keyStore: adapters.keyStore,
-        verifier: setup.verifier,
-        managed: setup.managed,
-        linkStatus: async () => {
-          if (!channels) throw new Error('Messaging is not ready.');
-          return channels.pairing();
-        },
-        unlink: async () => {
-          await channels?.unlink();
-        },
-        cancelPairing: async (pairingId, restart) =>
-          (await channels?.cancelPairing(pairingId, restart)) ?? false,
-        apply: async (environment) => {
-          if (!channels) throw new Error('Messaging is not ready.');
-          await channels.replaceTransport(await setup.create(environment));
-        },
-        observed: () => {
-          const consent = analytics.consent(ownerId);
-          return (states) => {
-            if (
-              !consent.enabled ||
-              consent.signal.aborted ||
-              consent.version !== analytics.consent(ownerId).version
-            )
-              return;
-            const signature = JSON.stringify(states);
-            if (
-              lastChannelObservation?.consentVersion === consent.version &&
-              lastChannelObservation.signature === signature
-            )
-              return;
-            for (const properties of states)
-              captureAnalytics(
-                { event: 'channel_connection_observed', properties },
-                { consentRevision: consent.revision },
-              );
-            lastChannelObservation = { consentVersion: consent.version, signature };
-          };
-        },
-      });
-      channelSettings.registerRoutes(app);
-    }
-    const messaging = setup
-      ? await setup.create(await channelSettings!.environment())
-      : adapters.messaging!;
+    channelSettings = await createChannelSettings(pool, {
+      ownerId,
+      keyStore: adapters.keyStore,
+      verifier: setup.verifier,
+      managed: setup.managed,
+      linkStatus: async () => {
+        if (!channels) throw new Error('Messaging is not ready.');
+        return channels.pairing();
+      },
+      unlink: async () => {
+        await channels?.unlink();
+      },
+      cancelPairing: async (pairingId, restart) =>
+        (await channels?.cancelPairing(pairingId, restart)) ?? false,
+      apply: async (environment) => {
+        if (!channels) throw new Error('Messaging is not ready.');
+        await channels.replaceTransport(await setup.create(environment));
+      },
+      observed: () => {
+        const consent = analytics.consent(ownerId);
+        return (states) => {
+          if (
+            !consent.enabled ||
+            consent.signal.aborted ||
+            consent.version !== analytics.consent(ownerId).version
+          )
+            return;
+          const signature = JSON.stringify(states);
+          if (
+            lastChannelObservation?.consentVersion === consent.version &&
+            lastChannelObservation.signature === signature
+          )
+            return;
+          for (const properties of states)
+            captureAnalytics(
+              { event: 'channel_connection_observed', properties },
+              { consentRevision: consent.revision },
+            );
+          lastChannelObservation = { consentVersion: consent.version, signature };
+        };
+      },
+    });
+    channelSettings.registerRoutes(app);
+    const messaging = await setup.create(await channelSettings.environment());
     const relayBot = (channel: string, id?: string, client: Pick<typeof pool, 'query'> = pool) =>
       channelReplyBot(client, ownerId, channel, id);
     channels = await createChannels(pool, {
@@ -3847,7 +3902,7 @@ async function initializeApplication(
       modelConfigured: () => adapters.model.configured,
       verificationPending: async (channel) => (await chatVerification.pending(channel)).length > 0,
       attributeMediaUsage: ledger.attributeMediaUsage,
-      ...(channelSettings ? { pair: channelSettings.pair } : {}),
+      pair: channelSettings.pair,
       transport: messaging,
       isRetirableScheduleConfirmation: approvals.isRetirableScheduleConfirmation,
       classifyRetiredReply: (reply, expired) =>
@@ -3968,14 +4023,12 @@ async function initializeApplication(
         ).turnId,
     });
     channels.registerRoutes(app);
-    await channelSettings?.recover();
-    if (channelSettings) {
-      const settings = channelSettings;
-      observeChannels = async () => {
-        await settings.status().catch(() => {});
-      };
-      void observeChannels();
-    }
+    await channelSettings.recover();
+    const settings = channelSettings;
+    observeChannels = async () => {
+      await settings.status().catch(() => {});
+    };
+    void observeChannels();
   }
   if (options.workers !== false) {
     await personal.startWorkers();
@@ -4047,14 +4100,11 @@ async function initializeApplication(
   });
   return {
     app,
-    runtime,
     personal,
     memory,
     triage,
     proactivity,
     integrations,
-    vault,
     channels,
-    channelSettings,
   };
 }
