@@ -16,6 +16,7 @@ The workspace is separate from your computer. Nod can write documents, convert f
 | Office files            | LibreOffice, to convert, render and recalculate documents and sheets                                  |
 | PDFs                    | qpdf, Ghostscript and pypdf, to fill forms and repair files                                           |
 | Text in any language    | Noto fonts for other scripts and emoji                                                                |
+| Animation               | FFrames and Rust for creating motion graphics and rendering MP4 videos without a GPU                  |
 | Video from a link       | `save-video`, which saves a video as an MP4 of 50 MB or less to send, or the full video with `--full` |
 | Anything else in Python | `pip install`, which adds libraries to `~/.local`                                                     |
 

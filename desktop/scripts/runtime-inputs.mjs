@@ -29,6 +29,7 @@ const inputs = [
   'src/providers/docker/workspace-artifacts.txt',
   'src/providers/docker/workspace-network.sh',
   'src/providers/docker/workspace-video.txt',
+  'src/providers/evil/fframes',
 ];
 const windowsInputs = [
   'desktop/licenses/speech.md',

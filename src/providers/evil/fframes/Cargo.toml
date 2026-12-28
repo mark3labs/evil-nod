@@ -1,0 +1,11 @@
+[package]
+name = "nod-fframes"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "example"
+path = "example.rs"
+
+[dependencies]
+fframes = { version = "=1.5.0", features = ["cli", "h264", "libav-agree-gpl", "build-portable"] }

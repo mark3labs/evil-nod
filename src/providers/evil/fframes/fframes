@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+if [ "$#" -eq 0 ] || [ "$1" = --help ]; then
+    echo 'Usage: fframes VIDEO.rs [render -o out.mp4 | frame 1s | --help]'
+    echo 'Starter: /opt/fframes/example.rs'
+    exit 0
+fi
+source=$1
+shift
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+deps=/opt/fframes/deps
+CARGO_MANIFEST_DIR=/opt/fframes rustc --edition=2024 --crate-name video -O -L dependency="$deps" --extern fframes="$(echo "$deps"/libfframes-*.rlib)" "$source" -o "$dir/video"
+"$dir/video" "$@"

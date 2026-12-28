@@ -68,6 +68,7 @@ Keep fork-only implementations in separate files within the existing architectur
 
 The maintenance tooling uses `package.json` for commands. `AGENTS.md` directs agents to the [fork skill](../.agents/skills/evil-nod/SKILL.md) at session start. Keep this inventory of upstream integration points current:
 
+- **Workspace video:** `Dockerfile.workspace` installs Rust and the offline FFrames renderer from `src/providers/evil/fframes`. `desktop/scripts/runtime-inputs.mjs` tracks its build inputs. `src/runtime/skills/fframes-video` supplies the on-demand skill.
 - **Settings and navigation:** `src/server/access.ts`, `src/web/app.tsx` and `src/web/components/bots.tsx` expose Evil Settings.
 - **App permissions:** `src/server/integrations.ts` and `src/server/discovered-connections.ts` supply tool definitions and account bindings. `src/server/composition.ts` wires policy into execution. `src/server/trust.ts` and `src/server/approvals.ts` enforce decisions and confirmation checks.
 - **Approval links:** `src/server/app.ts`, `src/shared/contracts.ts` and `src/web/components/action-card.tsx` carry the permission target from a pending approval to Evil Settings.
