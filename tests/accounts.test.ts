@@ -9516,6 +9516,27 @@ test('feedback capture runs once for a fresh owned draft and skips restored or p
   assert.equal(captures, 4);
 });
 
+test('built-ins never inherit app grants or accept unsupported confirmation modes', async () => {
+  const { permissionSettings, defaultPermissions } =
+    await import('../src/shared/evil/permissions.ts');
+  const { resolveBuiltin } = await import('../src/server/evil/builtins.ts');
+  const legacy = { policy: 'auto', contexts: defaultPermissions().contexts, accounts: {} };
+  const settings = permissionSettings.parse(legacy);
+  assert.equal(resolveBuiltin(settings, 'task', 'browser.click'), undefined);
+  for (const builtins of [
+    { browser: 'auto' },
+    { 'browser.open': 'ask' },
+    { browser: 'ask' },
+    { unknown: 'deny' },
+  ])
+    assert.equal(permissionSettings.safeParse({ ...legacy, builtins }).success, false);
+  settings.builtins = { browser: 'deny', 'browser.click': 'ask', 'browser.open': 'standard' };
+  assert.equal(resolveBuiltin(settings, 'task', 'browser.click')?.policy, 'ask');
+  assert.equal(resolveBuiltin(settings, 'task', 'browser.open'), undefined);
+  assert.equal(resolveBuiltin(settings, 'task', 'browser.upload')?.policy, 'deny');
+  assert.equal(resolveBuiltin(settings, 'schedule', 'browser.upload'), undefined);
+});
+
 test('permission edits freeze the reviewed tool set and bulk inclusion preserves restrictions', async () => {
   const { defaultPermissions } = await import('../src/shared/evil/permissions.ts');
   const { changePolicy, includeTools, coverage } = await import('../src/web/evil/permissions.ts');

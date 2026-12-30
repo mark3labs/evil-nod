@@ -1,4 +1,4 @@
-import type { PermissionSettings } from '../../shared/evil/permissions';
+import { builtinGroups, type PermissionSettings } from '../../shared/evil/permissions';
 
 export type Account = { account: string; label: string; tools: { tool: string; label: string }[] };
 export type Snapshot = { settings: PermissionSettings; revision: string | null };
@@ -106,7 +106,7 @@ export function changes(saved: PermissionSettings, next: PermissionSettings, cat
   function add(label: string, before: string, after: string) {
     if (before !== after) list.push({ label, before, after });
   }
-  add('Global policy', labels[saved.policy], labels[next.policy]);
+  add('Global app policy', labels[saved.policy], labels[next.policy]);
   for (const key of Object.keys(contexts) as (keyof typeof contexts)[]) {
     add(
       contexts[key],
@@ -136,6 +136,20 @@ export function changes(saved: PermissionSettings, next: PermissionSettings, cat
       const a = before?.tools[tool],
         b = after?.tools[tool];
       if (a !== b || a === 'inherit') add(`${name} · ${label}`, describe(saved), describe(next));
+    }
+  }
+  for (const group of builtinGroups) {
+    const describe = ({ builtins }: PermissionSettings, id: string) => {
+      const value = builtins[id];
+      if (value) return labels[value];
+      return id === group.id
+        ? 'Standard (default)'
+        : `Inherit: ${labels[builtins[group.id] ?? 'standard']}`;
+    };
+    add(group.label, describe(saved, group.id), describe(next, group.id));
+    for (const tool of group.tools) {
+      if (saved.builtins[tool.id] !== next.builtins[tool.id])
+        add(`${group.label} · ${tool.label}`, describe(saved, tool.id), describe(next, tool.id));
     }
   }
   return list;

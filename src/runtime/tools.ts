@@ -1449,6 +1449,7 @@ export function nodTools(
   const check = async (
     step: BrowserStep['step'],
     checkSignal: AbortSignal = signal,
+    forceAsk = false,
   ): Promise<
     | {
         binding: { expectOrigin?: string; expectUrl?: string; expectTarget?: string };
@@ -1478,6 +1479,7 @@ export function nodTools(
         ? `${step.action === 'check' ? 'Checked' : 'Unchecked'}: ${control.name}`
         : undefined;
     if (
+      !forceAsk &&
       control &&
       inputRoles.has(control.role) &&
       (!wrappers.length || !toggleRoles.has(control.role)) &&
@@ -1537,6 +1539,7 @@ export function nodTools(
   ): Promise<{ page: BrowserObservation; choice?: string } | { output: unknown }> => {
     const activeSignal = options?.signal ?? signal;
     leftFrom = undefined;
+    const forceAsk = await context.checkBuiltin?.('browser', step.action);
     if (step.action === 'evaluate' && context.browserStep)
       try {
         return { page: await computer.act(browserId, { ...step, readOnly: true }, activeSignal) };
@@ -1544,7 +1547,7 @@ export function nodTools(
         if (!(error instanceof BrowserActionError && error.code === 'browser_script_writes'))
           throw error;
       }
-    const checked = commits(step) ? await check(step, activeSignal) : { binding: {} };
+    const checked = commits(step) ? await check(step, activeSignal, forceAsk) : { binding: {} };
     if ('output' in checked) return { output: checked.output };
     if (moves.has(step.action) && typed.length)
       leftFrom = await computer.currentPage(browserId).then(leaving, () => undefined);
@@ -1848,6 +1851,8 @@ export function nodTools(
       return context.reactToMessage(p.messageId, p.reaction);
     }),
     bind(toolDefinitions.browser, async ({ action, name, ...rest }) => {
+      if (['handoff', 'screenshot', 'share_screenshot', 'download', 'upload'].includes(action))
+        await context.checkBuiltin?.('browser', action);
       if (action === 'handoff') return handOff(rest.text);
       if (action === 'screenshot') {
         const bytes = await screenshot();
@@ -1879,7 +1884,8 @@ export function nodTools(
         } catch (error) {
           if (!(error instanceof BrowserActionError && error.code === 'browser_download_control'))
             throw error;
-          const checked = await check({ action: 'click', selector: rest.selector });
+          const ask = await context.checkBuiltin?.('browser', 'click');
+          const checked = await check({ action: 'click', selector: rest.selector }, signal, ask);
           if ('output' in checked) return checked.output;
           file = await computer.download(
             browserId,
@@ -1917,7 +1923,10 @@ export function nodTools(
         act,
         record: recordObservation,
         format: (page, full) => differ.format(page.url, page.text, { full }),
-        screenshot: async (overrideSignal) => (await screenshot(overrideSignal)) ?? undefined,
+        screenshot: async (overrideSignal) => {
+          await context.checkBuiltin?.('browser', 'screenshot');
+          return (await screenshot(overrideSignal)) ?? undefined;
+        },
       }),
     ),
     bind(toolDefinitions.sign_in, async ({ message, ...request }) => {

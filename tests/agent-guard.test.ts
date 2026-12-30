@@ -3373,6 +3373,69 @@ test('accept_dialog keeps typed text on a page with query and hash after a check
   ]);
 });
 
+test('built-in restrictions apply inside browser scripts, to normally skipped controls and to sandbox tools', async () => {
+  const { builtinOperation, resolveBuiltin } = await import('../src/server/evil/builtins.ts');
+  const { defaultPermissions } = await import('../src/shared/evil/permissions.ts');
+  const settings = defaultPermissions();
+  settings.policy = 'auto';
+  settings.builtins = {
+    browser: 'deny',
+    'browser.run_script': 'standard',
+    'browser.click': 'ask',
+    workspace: 'deny',
+  };
+  const url = 'https://example.test/';
+  const checked: string[] = [];
+  const executed: string[] = [];
+  await taskFixture(
+    async (tools, _emit, session) => {
+      await assert.rejects(call(tools, 'browser', { action: 'open', url }), /Denied/);
+      await assert.rejects(
+        call(tools, 'browser_run', { code: `await page.open('https://example.test/')` }),
+        /Denied/,
+      );
+      await assert.rejects(
+        call(tools, 'browser_run', { code: `await page.click('@field')` }),
+        /subagent/,
+      );
+      await assert.rejects(
+        session.runTool('bash', { command: 'true' }, async () => {
+          executed.push('bash');
+          return { content: [], details: {} };
+        }),
+        /Denied/,
+      );
+    },
+    {
+      checkBuiltin: async (name, action) => {
+        const tool = builtinOperation(name, action);
+        const policy = tool && resolveBuiltin(settings, 'conversation', tool)?.policy;
+        if (policy === 'deny') throw new Error('Denied');
+        return policy === 'ask';
+      },
+      browserStep: async ({ step }) => {
+        checked.push(step.action);
+        return 'refused';
+      },
+    },
+    {
+      computer: fakeComputer({
+        currentPage: async () => ({
+          origin: url,
+          url,
+          controls: [{ role: 'textbox', name: 'Field' }],
+        }),
+        act: async (_id, step) => {
+          executed.push(step.action);
+          return { url, text: '' };
+        },
+      }),
+    },
+  );
+  assert.deepEqual(checked, ['click']);
+  assert.deepEqual(executed, []);
+});
+
 test('browser_run executes multi-step scripts with isolation, Trust checks, diffs, step limits and non-catchable approval pauses', async () => {
   let url = 'https://example.com/start';
   let pageBody = 'Line A\nLine B\nLine C\nLine D\nLine E';

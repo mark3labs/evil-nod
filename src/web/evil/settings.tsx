@@ -9,10 +9,10 @@ import { Loading } from '../ui/loading';
 import { Notice } from '../ui/notice';
 import { SettingRow } from '../ui/setting-row';
 import './permissions.css';
-import { ArrowsClockwiseIcon } from '../ui/icons';
+import { ArrowsClockwiseIcon, WrenchIcon } from '../ui/icons';
 import { EvilIcon } from './icon';
 import { Connectors } from './connectors';
-import { Apps, Defaults, History } from './panels';
+import { Apps, Builtins, Defaults, History } from './panels';
 import { changes, coverage, type Account, type Permissions, type Snapshot } from './permissions';
 import { evilSection, sections } from './routes';
 import '../components/account-settings.css';
@@ -22,6 +22,7 @@ const endpoint = '/api/evil/permissions';
 const icons = {
   General: EvilIcon,
   Apps: SquaresFourIcon,
+  'Built-in tools': WrenchIcon,
   History: CalendarDotsIcon,
   Permissions: ShieldCheckIcon,
   Connectors: SquaresFourIcon,
@@ -239,7 +240,7 @@ export default function EvilSettings({
                 <h2 id="evil-heading" tabIndex={-1} ref={heading}>
                   {section}
                 </h2>
-                {data && settings && needed && !stale && (
+                {data && settings && needed && section !== 'Built-in tools' && !stale && (
                   <>
                     <div className="evil-refresh" aria-busy={!!refreshing}>
                       <span role="status">
@@ -285,6 +286,11 @@ export default function EvilSettings({
                   </Notice>
                 ) : section === 'Permissions' ? (
                   <Defaults catalog={data.catalog} settings={settings} edit={edit} />
+                ) : section === 'Built-in tools' ? (
+                  <>
+                    {status && <p role="status">{status}</p>}
+                    <Builtins settings={settings} edit={edit} />
+                  </>
                 ) : section === 'Apps' ? (
                   <Apps
                     refresh={refresh}
@@ -343,10 +349,10 @@ export default function EvilSettings({
             <DialogDescription>
               {exit
                 ? 'Leaving will discard your edits.'
-                : 'Saving invalidates pending app confirmations. Auto-approve bypasses the trust check for listed tools in enabled contexts.'}
+                : 'Saving invalidates pending app and built-in confirmations tied to these permissions. Auto-approve bypasses the trust check for listed app tools in enabled contexts.'}
             </DialogDescription>
             {!exit && data && settings && (
-              <p>{coverage(settings, data.catalog).summary} · after saving</p>
+              <p>Apps: {coverage(settings, data.catalog).summary} · after saving</p>
             )}
             <dl className="settings-change-list evil-changes">
               {diff.map(({ label, before, after }, index) => (

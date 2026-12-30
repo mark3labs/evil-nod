@@ -18,6 +18,8 @@ Use **Evil Settings → Permissions** for defaults, **Apps** for account and too
 
 The resolver checks the execution context, then the tool, account and global policy. An inherited auto-approval applies only to tools explicitly included for that account binding and tool definition. A new tool or changed binding does not inherit that grant. Scheduled and background work default to standard behavior.
 
+`access.ts` serves `/evil-settings/builtins`. **Built-in tools** stores group and operation overrides in the same revision, independent of app defaults. `src/server/evil/builtins.ts` maps runtime calls and reviewed actions to the shared catalog. `composition.ts`, `thread.ts` and the agent port wire the checks into the runtime guard in `runtime/index.ts` and browser steps in `runtime/tools.ts`. `trust.ts` applies confirmation requirements and binds pending confirmations to the permission revision.
+
 ### Bot collaboration
 
 `GET /api/evil/collaboration` returns the owner's revision, directional rules and event history. `PUT` replaces the rules using that revision (`null` on first save). Reload after HTTP 409. Messages and native tasks default to **Ask** independently. Only **Automatic** allows a bot to initiate that kind of collaboration without asking. Both bots must be active and belong to the owner.

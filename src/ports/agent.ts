@@ -80,6 +80,7 @@ export interface ConnectedMcpServer {
 }
 
 export interface RuntimeContext {
+  checkBuiltin?(name: string, action?: string): Promise<boolean>;
   sharedConversation?: true;
   publicPersona?: string;
   checkWebSearch?(): Promise<void>;

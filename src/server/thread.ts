@@ -458,6 +458,7 @@ export interface ThreadDependencies {
     query?: string,
     connectionId?: string,
   ) => Promise<unknown>;
+  checkBuiltin?: (turnId: string, name: string, action?: string) => Promise<boolean>;
   browserStep: (
     turn: TurnRef,
     request: BrowserStep,
@@ -3510,6 +3511,9 @@ async function executeTurn(turn: any, dependencies: ThreadDependencies) {
       requestCredential: fenced((input, admit) =>
         dependencies.requestCredential(ref, input, admit),
       ),
+      checkBuiltin:
+        dependencies.checkBuiltin &&
+        fenced((name: string, action?: string) => dependencies.checkBuiltin!(turnId, name, action)),
       browserStep: fenced(
         (request: BrowserStep, admit?: (asks: boolean, read?: boolean) => Promise<void>) => {
           if (request.step.action !== 'upload')
