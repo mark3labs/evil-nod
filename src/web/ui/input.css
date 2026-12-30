@@ -8,9 +8,6 @@
   background: var(--input-background);
   color: var(--color-text);
   font-size: var(--font-size-control);
-  transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease;
 }
 .input::placeholder {
   color: var(--color-text-placeholder);
@@ -46,4 +43,9 @@ textarea.input {
 .input[aria-invalid='true']:focus-visible {
   outline: 1px solid var(--error);
   outline-offset: 0;
+}
+@media (pointer: coarse) {
+  .input {
+    font-size: 16px;
+  }
 }

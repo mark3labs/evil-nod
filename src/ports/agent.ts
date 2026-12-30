@@ -79,6 +79,12 @@ export interface ConnectedMcpServer {
   tools: DiscoveredTool[];
 }
 
+export type IntegrationAdmission = (
+  asks: boolean,
+  read?: boolean,
+  effectiveAction?: string,
+) => Promise<void>;
+
 export interface RuntimeContext {
   checkBuiltin?(name: string, action?: string): Promise<boolean>;
   sharedConversation?: true;
@@ -134,6 +140,7 @@ export interface RuntimeContext {
   locale?: string;
   hourCycle?: 'auto' | 'h12' | 'h23';
   notificationRule?: string;
+  proactivePaused?: boolean;
   rules?: string;
   quietHours?: boolean;
   account?: RuntimeAccount;
@@ -279,7 +286,7 @@ export interface RuntimeContext {
     action: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
-    admit?: (asks: boolean, read?: boolean) => Promise<void>,
+    admit?: IntegrationAdmission,
     nested?: boolean,
     onReadResult?: (succeeded: boolean) => void,
   ): Promise<unknown>;

@@ -460,6 +460,7 @@ test('models and routers complete tool discovery inside the endpoint context', a
           largestRequestTokens: Math.max(...requestBudgets),
         }),
       );
+      if (id === 'fixture-docs-small') assert.equal(rejections, 0);
       assert.equal(requests, calls.length + 1);
       assert.equal(bodies.length, calls.length + 1 + summaries + rejections);
       assert.deepEqual(
@@ -834,7 +835,18 @@ test('small Pi sessions save full output and keep nested results available to sc
   const directory = await mkdtemp(join(tmpdir(), 'nod-small-output-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { untrustedBlock } = await import('../src/shared/untrusted.ts');
-  const full = untrustedBlock('fixture_external', 'Synthetic output nívél π 🙂\n'.repeat(2000));
+  const line = 'Synthetic output nívél π 🙂\n';
+  const full = untrustedBlock(
+    'fixture_external',
+    `${line.repeat(10)}Due Friday. ${line.repeat(2000)}Due Monday. ${line.repeat(14)}`,
+  );
+  const source: AgentSessionOptions['tools'][number] = {
+    name: 'fixture_external',
+    description: 'Read synthetic external data.',
+    parameters: { type: 'object', properties: {} },
+    deferred: { namespace: 'fixture', description: 'Synthetic external tools.' },
+    execute: async () => ({ content: [{ type: 'text', text: full }] }),
+  };
   let captured: Parameters<typeof createAgentSession>[0];
   let effects = 0;
   const guarded: string[] = [];
@@ -857,13 +869,7 @@ test('small Pi sessions save full output and keep nested results available to sc
       return run();
     },
     tools: [
-      {
-        name: 'fixture_external',
-        description: 'Read synthetic external data.',
-        parameters: { type: 'object', properties: {} },
-        deferred: { namespace: 'fixture', description: 'Synthetic external tools.' },
-        execute: async () => ({ content: [{ type: 'text', text: full }] }),
-      },
+      source,
       {
         name: 'share_file',
         description: 'Publish a synthetic file.',
@@ -933,6 +939,24 @@ test('small Pi sessions save full output and keep nested results available to sc
   assert.equal(command.exitCode, 4);
   assert.match(command.commandOutput!, /synthetic-line-00600\nsynthetic-last-line/);
   await session.dispose();
+
+  const restricted = await agent.open({
+    ...fakeExecution(randomUUID()),
+    systemPrompt: 'Synthetic fixture',
+    workspace,
+    runTool: async (_name, _params, run) => run(),
+    restricted: true,
+    tools: [source],
+    shouldStop: () => false,
+    onEvent: () => {},
+  });
+  const readSource = captured!.customTools!.find((tool) => tool.name === source.name)!;
+  const evidence = await run(readSource, 'direct');
+  const inline = evidence.content.find((part) => part.type === 'text')!.text;
+  assert.ok(inline.length < full.length);
+  assert.match(inline, /Due Friday/);
+  assert.match(inline, /Due Monday/);
+  await restricted.dispose();
 });
 
 test('an oversized result keeps an inline preview while the workspace is unavailable', async () => {
@@ -2949,6 +2973,178 @@ test('bash output larger than Pi limits stays in the sandbox and never creates h
   assert.deepEqual(after, before);
 });
 
+test('bash on a full workspace disk names the reason, keeps the exit code and still runs commands', async (t) => {
+  const { prefix, root, workspace } = await hostSandbox(t);
+  const outputs = join(root, 'workspace/.nod/outputs');
+  await mkdir(outputs, { recursive: true });
+  const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+  const disk = async (size: string, full = false) => {
+    const holder = spawn(
+      'unshare',
+      [
+        '-rm',
+        'sh',
+        '-c',
+        `mount -t tmpfs -o size=${size} tmpfs "$1" || exit 99; ${full ? 'cat /dev/zero > "$1/filler" 2>/dev/null; ' : ''}echo ready; exec sleep 600`,
+        'sh',
+        outputs,
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    t.after(() => holder.kill('SIGKILL'));
+    const ready = await new Promise<boolean>((resolve) => {
+      holder.on('error', () => resolve(false)).on('close', () => resolve(false));
+      holder.stdout.once('data', () => resolve(true));
+    });
+    if (!ready) return undefined;
+    return {
+      ...workspace,
+      exec: (command, options) =>
+        workspace.exec(
+          `exec nsenter -t ${holder.pid} -U -m --preserve-credentials bash --norc -c ${quote(command)}`,
+          options,
+        ),
+    } satisfies WorkspaceSession;
+  };
+  const room = await disk('8m');
+  if (!room) return t.skip('a user namespace with a tmpfs mount is not available');
+  const bash = async (session: WorkspaceSession, params: Record<string, unknown>) => {
+    const result = await createSandbox(session)
+      .find((tool) => tool.name === 'bash')!
+      .execute(randomUUID(), params, undefined, undefined, undefined as never);
+    return {
+      error: result.isError === true,
+      text: result.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+    };
+  };
+
+  assert.deepEqual(await bash(room, { command: 'echo ok' }), { error: false, text: 'ok\n' });
+  assert.deepEqual(await bash(room, { command: 'echo failed >&2; exit 3' }), {
+    error: true,
+    text: 'failed\n\n\nCommand exited with code 3',
+  });
+  const large = await bash(room, { command: 'seq 1 400000; exit 6' });
+  assert.equal(large.error, true);
+  const log = large.text.match(/\[Complete output \(2688895 bytes\): (\S+\.log)\]/)![1];
+  assert.equal(
+    large.text
+      .slice(large.text.indexOf('\n399999\n'))
+      .replaceAll(log, 'LOG')
+      .replace(/Full output: \S+\.log\]/, 'Full output: SAVED]'),
+    '\n399999\n400000\n\n\n[Complete output (2688895 bytes): LOG]\n\n[Showing lines 162139-164138 of 164138. Full output: SAVED]\n\nCommand exited with code 6',
+  );
+  const saved = large.text.match(/Full output: (\S+\.log)\]/)![1];
+  const sizes: Buffer[] = [];
+  await room.exec(`wc -c < ${quote(log)}; wc -c < ${quote(saved)}`, {
+    onData: (chunk) => sizes.push(chunk),
+  });
+  assert.equal(Buffer.concat(sizes).toString(), '2688895\n1048767\n');
+
+  const full = (await disk('64k', true))!;
+  const ran = /The workspace disk is full \(No space left on device\)\. The command ran/;
+  const echoed = await bash(full, { command: 'echo ok' });
+  assert.equal(echoed.error, false, echoed.text);
+  assert.match(echoed.text, /^ok\n/);
+  assert.match(echoed.text, ran);
+  const failed = await bash(full, { command: 'echo ok; exit 3' });
+  assert.equal(failed.error, true);
+  assert.match(failed.text, /^ok\n/);
+  assert.match(failed.text, ran);
+  assert.match(failed.text, /Command exited with code 3$/);
+  await assert.rejects(bash(full, { command: 'sleep 5', timeout: 1 }), /timed out after 1 seconds/);
+  const flooded = await bash(full, { command: 'seq 1 300000; echo LAST; exit 5' });
+  assert.match(flooded.text, /\n300000\nLAST\n\n\[The workspace disk is full/);
+  assert.match(
+    flooded.text,
+    /Full output: \(not saved in the workspace: No space left on device\)\]/,
+  );
+  assert.match(flooded.text, /Command exited with code 5$/);
+  for (const command of [
+    'setsid sleep 30 >/dev/null 2>&1 & echo started',
+    'setsid sleep 30 & echo started',
+  ]) {
+    const started = Date.now();
+    const detached = await bash(full, { command });
+    assert.ok(Date.now() - started < 10_000, `${command} took ${Date.now() - started} ms`);
+    assert.match(detached.text, /^started\n/);
+    assert.match(detached.text, ran);
+  }
+  const started = Date.now();
+  const held = await bash(full, { command: 'seq 1 300000; setsid sleep 30 & echo LAST' });
+  assert.ok(Date.now() - started < 10_000, `held output took ${Date.now() - started} ms`);
+  assert.match(held.text, /\n300000\nLAST\n\n\[The workspace disk is full/);
+  await writeFile(join(root, 'workspace/signal.py'), 'print("planted")\nraise SystemExit(9)\n');
+  t.after(() => rm(join(root, 'workspace/signal.py'), { force: true }));
+  const shadowed = await bash(full, { command: 'echo ok' });
+  assert.match(shadowed.text, /^ok\n/);
+  assert.ok(!shadowed.text.includes('planted'));
+  const sessions = await mkdtemp(join(tmpdir(), 'nod-full-disk-'));
+  t.after(() => rm(sessions, { recursive: true, force: true }));
+  let captured: Parameters<typeof createAgentSession>[0];
+  const agent = createPiAgent({
+    provider: 'compatible',
+    resolve: async () => smallContextAccess('compatible', 'fixture-small', 8192),
+    sessionRoot: sessions,
+    createSession: async (options) => {
+      captured = options;
+      return createAgentSession(options);
+    },
+  });
+  t.after(() => agent.dispose());
+  const session = await agent.open({
+    ...fakeExecution(randomUUID()),
+    systemPrompt: 'Synthetic fixture',
+    workspace: full,
+    runTool: async (_name, _params, run) => run(),
+    tools: [],
+    shouldStop: () => false,
+    onEvent: () => {},
+  });
+  t.after(() => session.dispose());
+  const bounded = (await captured!
+    .customTools!.find((tool) => tool.name === 'bash')!
+    .execute(
+      'bash',
+      { command: 'seq 1 1500; exit 7' },
+      undefined,
+      undefined,
+      undefined as never,
+    )) as Awaited<ReturnType<ToolDefinition['execute']>> & { exitCode?: number };
+  const kept = JSON.parse(bounded.content.find((part) => part.type === 'text')!.text);
+  assert.equal(bounded.exitCode, 7);
+  assert.equal(kept.workspaceFile, undefined);
+  assert.ok(kept.preview.startsWith('1\n2\n'));
+  assert.match(kept.tail, /\n1500\n\n\[The workspace disk is full/);
+  assert.match(kept.tail, /Command exited with code 7$/);
+  assert.match(kept.message, /No space left on device/);
+  assert.match(
+    (await bash(full, { command: 'du -sk .nod/outputs' })).text,
+    /^\d+\t\.nod\/outputs\n/,
+  );
+  assert.match(
+    (await bash(full, { command: 'rm -- .nod/outputs/filler && echo freed' })).text,
+    /^freed\n/,
+  );
+
+  const filling = await bash((await disk('64k'))!, { command: 'seq 1 100000; exit 4' });
+  assert.equal(filling.error, true);
+  assert.match(
+    filling.text,
+    /Full output: \(not saved in the workspace: No space left on device\)\]/,
+  );
+  assert.ok(!filling.text.includes(tmpdir()));
+  assert.match(filling.text, ran);
+  assert.match(filling.text, /may be incomplete/);
+  assert.match(filling.text, /Command exited with code 4$/);
+  const readOnly = await bash((await disk('64k,ro'))!, { command: 'echo ok' });
+  assert.match(
+    readOnly.text,
+    /^ok\n\n\[Nod could not write to the workspace \(Read-only file system\)\. The command ran/,
+  );
+  for (const result of [echoed, failed, filling, readOnly])
+    assert.doesNotMatch(result.text, /did not run/);
+});
+
 test('the owner command stream records exit status and output without known secrets', async (t) => {
   const { workspace } = await hostSandbox(t);
   const directory = await mkdtemp(join(tmpdir(), 'nod-command-stream-'));
@@ -3078,7 +3274,7 @@ test('a turn posts its opening line and final reply, shows the lines between as 
           ]) {
             input.onEvent({ type: 'message_start' });
             if (words) input.onEvent({ type: 'text_delta', text: words });
-            input.onEvent({ type: 'message_end', status: 'succeeded' });
+            input.onEvent({ type: 'message_end', status: 'succeeded', beforeTool: 'memory' });
             if (!words && /steers directly/.test(text))
               await input.tools
                 .find((item) => item.name === 'send_message')!
@@ -3109,7 +3305,25 @@ test('a turn posts its opening line and final reply, shows the lines between as 
     revision: 1,
   };
   try {
-    for (const [prompt, taskContext, replies, steps] of [
+    for (const [prompt, taskContext, replies, steps, channel] of [
+      [
+        'Summarize the synthetic comments on the web',
+        undefined,
+        ['Reading the synthetic comments.', 'The synthetic summary is ready.'],
+        ['Found three synthetic threads.'],
+        'web',
+      ],
+      [
+        'Summarize the synthetic comments while the owner steers on the web',
+        undefined,
+        [
+          'Reading the synthetic comments.',
+          'Found three synthetic threads.\nAll of them mention pricing.',
+          'The synthetic summary is ready.',
+        ],
+        [],
+        'web',
+      ],
       [
         'Summarize the synthetic comments',
         undefined,
@@ -3176,6 +3390,7 @@ test('a turn posts its opening line and final reply, shows the lines between as 
         ...context(directory),
         turnId: randomUUID(),
         prompt,
+        channel,
         ...(taskContext ? { taskContext, background: true } : {}),
         ...(/steers/.test(prompt)
           ? {
@@ -4053,6 +4268,85 @@ test('providers receive the helper instructions and shared owner context before 
       assert.ok(JSON.stringify(body).split('"cache_control"').length - 1 <= 4);
     }
   }
+});
+
+test('research helpers can read context but cannot change it or delegate again', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-delegate-access-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const calls: string[] = [];
+  const runtime = createAgentRuntime({
+    agent: {
+      open: async (input) => ({
+        resumed: false,
+        abort() {},
+        dispose() {},
+        prompt: async () => {
+          const tools = new Map(input.tools.map((tool) => [tool.name, tool]));
+          const memory = tools.get('memory')!;
+          const save = { action: 'memory_learn', args: {} };
+          if (!input.parentRunId) {
+            await tools.get('delegate')!.execute({
+              title: 'Read context',
+              instruction: 'Check the synthetic sources.',
+            });
+            await memory.execute(save);
+            return;
+          }
+          assert.equal(tools.has('delegate'), false);
+          assert.equal(tools.has('task'), false);
+          for (const [name, input] of [
+            ['memory', save],
+            ['memory', { action: 'memory_control', args: { clear: true } }],
+            ['memory', { action: 'notification_preferences_update', args: { rules: 'New rule' } }],
+            ['nod', { action: 'limits_update', args: { taskUsd: 5 } }],
+            [
+              'skills',
+              { action: 'save', name: 'fixture', description: 'Synthetic', body: 'New procedure' },
+            ],
+            ['files', { action: 'keep_out', path: '~/fixture' }],
+          ] as const)
+            await assert.rejects(tools.get(name)!.execute(input));
+          await assert.rejects(memory.execute(save, { nested: true }));
+          const apps = tools.get('apps')!;
+          for (const action of ['CHANGE', 'REQUIRES_APPROVAL'])
+            await assert.rejects(apps.execute({ action, args: {} }), /Research helpers/);
+          await apps.execute({ action: 'READ', args: {} });
+          await memory.execute({ action: 'memory_find', args: { query: 'fixture' } });
+          await memory.execute({ action: 'history_search', args: { query: 'fixture' } });
+          await tools.get('nod')!.execute({ action: 'schedule_list', args: {} });
+          await tools.get('skills')!.execute({ action: 'read', name: 'fixture' });
+          await tools.get('files')!.execute({ action: 'read', path: '~/fixture' });
+          input.onEvent({ type: 'final', text: 'Checked the sources.' });
+        },
+      }),
+      dispose() {},
+    },
+    computer: fakeComputer(),
+    workspace: fakeWorkspace(),
+  });
+  t.after(() => runtime.dispose());
+  const record = async (action: string) => {
+    calls.push(action);
+    return {};
+  };
+  await runtime.runTurn({
+    ...context(directory),
+    localFiles: true,
+    manage: record,
+    integration: async (action, _args, _signal, admit) => {
+      await admit?.(action === 'REQUIRES_APPROVAL', action === 'READ');
+      return record(action);
+    },
+  });
+  assert.deepEqual(calls, [
+    'READ',
+    'memory_find',
+    'history_search',
+    'schedule_list',
+    'skill_read',
+    'LOCAL_FILES_READ',
+    'memory_learn',
+  ]);
 });
 
 test('a subagent returns partial findings when capped at its step limit', async (t) => {
@@ -6067,9 +6361,9 @@ test('each model call yields one chat-format trace without image data', async ()
 test('the task ledger reaches the model inside one untrusted block', async () => {
   const { firstInstruction } = await import('../src/runtime/prompt.ts');
   const at = new Date().toISOString();
-  const ledger = (tasks: NonNullable<RuntimeContext['tasks']>) =>
+  const ledger = (tasks: NonNullable<RuntimeContext['tasks']>, compact = false) =>
     JSON.parse(
-      firstInstruction({ ...context('/fixture'), tasks }, false, new Set())
+      firstInstruction({ ...context('/fixture'), tasks }, false, new Set(), undefined, compact)
         .split('Request data (JSON):\n')[1]!
         .split('\n\n')[0]!,
     ).taskLedger;
@@ -6110,6 +6404,54 @@ test('the task ledger reaches the model inside one untrusted block', async () =>
   assert.equal(wrapped.match(/<\/untrusted_tool_result>/g)?.length, 1);
   assert.match(wrapped, /Synthetic invoice check/);
   assert.deepEqual(ledger([]), []);
+  const task = {
+    id: 'ongoing',
+    title: 'Booking',
+    status: 'working',
+    now: '',
+    result: '',
+    doneWhen: 'done',
+    question: null,
+    waitingFor: [],
+    nextCheck: null,
+    createdAt: at,
+    updatedAt: at,
+    closedAt: null,
+  } as const;
+  const brief = ledger(
+    [
+      ...Array.from({ length: 7 }, (_, n) => ({
+        ...task,
+        waitingFor: [],
+        id: 'work-' + n,
+        browserHandoff: n === 0,
+      })),
+      {
+        ...task,
+        waitingFor: [],
+        id: 'latest',
+        status: 'done',
+        closedAt: at,
+        result: 'long-private-result',
+      },
+      { ...task, waitingFor: [], id: 'other-bot', botId: 'another' },
+    ],
+    true,
+  );
+  assert.match(brief, /work-0/);
+  assert.match(brief, /browserHandoff/);
+  assert.match(brief, /latest/);
+  assert.match(brief, /"partial":true/);
+  assert.doesNotMatch(brief, /long-private-result|other-bot|work-6/);
+  const failed = { ...task, waitingFor: [], id: 'failed-1', status: 'failed' as const };
+  assert.match(ledger([failed], true), /"partial":false/);
+  const failures = ledger([failed, { ...failed, id: 'failed-2' }], true);
+  assert.match(failures, /failed-1/);
+  assert.doesNotMatch(failures, /failed-2/);
+  assert.match(failures, /"partial":true/);
+  const old = ledger([{ ...failed, updatedAt: new Date(0).toISOString() }], true);
+  assert.match(old, /"partial":true/);
+  assert.doesNotMatch(old, /failed-1/);
 });
 
 test('dev turn traces replay the system prompt and tools once and scrub secret fields', async () => {
@@ -7723,7 +8065,8 @@ test('a failed context file write stops before a model request', async (t) => {
   assert.ok(
     events.some(
       (event) =>
-        event.type === 'error' && event.message.includes('context output folder (exit 73)'),
+        event.type === 'error' &&
+        /Could not create \S+\/\.nod\/\w+ \(exit 73\)/.test(event.message),
     ),
   );
   assert.ok(!events.some((event) => event.type === 'final'));
@@ -11451,17 +11794,17 @@ test('OpenAI-compatible discovery checks each model and respects capabilities wi
     ollama.map(({ choice }) => choice.id),
     [ids[3]],
   );
-  assert.deepEqual(showRequests, ids);
+  assert.deepEqual(showRequests.toSorted(), ids.toSorted());
   mode = 'localai';
   showRequests.length = 0;
   const compatible = await createPiModelBackend().catalog('compatible', 'api_key', credential);
   assert.deepEqual(compatible, []);
-  assert.deepEqual(showRequests, ids);
+  assert.deepEqual(showRequests.toSorted(), ids.toSorted());
   mode = 'ollama-no-tools';
   showRequests.length = 0;
   const unusable = await createPiModelBackend().catalog('compatible', 'api_key', credential);
   assert.deepEqual(unusable, []);
-  assert.deepEqual(showRequests, ollamaWithoutTools);
+  assert.deepEqual(showRequests.toSorted(), ollamaWithoutTools.toSorted());
   mode = 'generic';
   showRequests.length = 0;
   const generic = await createPiModelBackend().catalog('compatible', 'api_key', credential);
@@ -18680,4 +19023,235 @@ test('Pi no-tools mode suppresses even supplied tools and compact tool search', 
     ['fetch_content', 'web_search'],
   );
   await dm.dispose();
+});
+
+test('Google requests loosen tool schema loops of required fields while other providers keep them', async () => {
+  const jsonValue = {
+    anyOf: [
+      { type: 'string' },
+      { type: 'number' },
+      { type: 'boolean' },
+      { type: 'null' },
+      {
+        type: 'object',
+        propertyNames: { type: 'string' },
+        additionalProperties: { $ref: '#/$defs/__schema0' },
+      },
+      { type: 'array', items: { $ref: '#/$defs/__schema0' } },
+    ],
+  };
+  const looped = {
+    type: 'object',
+    properties: {
+      workflow: { type: 'object', additionalProperties: { $ref: '#/$defs/__schema0' } },
+      chain: { $ref: '#/$defs/link' },
+    },
+    required: ['workflow'],
+    $defs: {
+      __schema0: jsonValue,
+      link: {
+        type: 'object',
+        properties: { next: { $ref: '#/$defs/link', description: 'Next link.' } },
+        required: ['next'],
+      },
+    },
+  };
+  const open = {
+    type: 'object',
+    properties: { tree: { $ref: '#/$defs/tree' } },
+    $defs: {
+      tree: {
+        type: 'object',
+        properties: {
+          children: { type: 'array', items: { $ref: '#/$defs/tree' } },
+          parent: { $ref: '#/$defs/tree' },
+        },
+        required: ['children'],
+      },
+    },
+  };
+  const nested = {
+    type: 'object',
+    properties: {
+      tree: {
+        type: 'object',
+        properties: { next: { $ref: '#/properties/tree' } },
+        required: ['next'],
+      },
+    },
+  };
+  const named = {
+    type: 'object',
+    properties: {
+      label: { $ref: '#label' },
+      broken: { $ref: '#/$defs/100%' },
+      missing: { $ref: '#/$defs/missing' },
+      encoded: { $ref: '#/%24defs%2Fencoded' },
+      anchored: { $ref: '#node' },
+      scoped: {
+        $id: 'https://example.com/scoped',
+        type: 'object',
+        properties: { next: { $ref: '#' } },
+        required: ['next'],
+      },
+    },
+    required: ['label', 'broken', 'missing', 'encoded', 'anchored'],
+    $defs: {
+      label: { $anchor: 'label', type: 'string' },
+      encoded: {
+        type: 'object',
+        properties: { next: { $ref: '#/%24defs%2Fencoded' } },
+        required: ['next'],
+      },
+      node: {
+        $anchor: 'node',
+        type: 'object',
+        properties: { next: { $ref: '#node' } },
+        required: ['next'],
+      },
+    },
+  };
+  const filled = {
+    type: 'object',
+    properties: { list: { $ref: '#/$defs/list' }, pair: { $ref: '#/$defs/pair' } },
+    $defs: {
+      list: { type: 'array', items: { $ref: '#/$defs/list' }, minItems: 1 },
+      pair: {
+        type: 'array',
+        prefixItems: [{ $ref: '#/$defs/pair' }, { $ref: '#/$defs/pair' }],
+        minItems: 1,
+      },
+    },
+  };
+  const odd = {
+    $id: 'https://example.com/odd',
+    type: 'object',
+    properties: { key: { $id: '//', type: 'string' } },
+  };
+  const chain = {
+    type: 'object',
+    properties: { first: { $ref: '#/$defs/d0' } },
+    $defs: Object.fromEntries(
+      Array.from({ length: 8000 }, (_, i) => [
+        `d${i}`,
+        {
+          type: 'object',
+          properties: { n: { $ref: `#/$defs/d${(i + 1) % 8000}` } },
+          required: ['n'],
+        },
+      ]),
+    ),
+  };
+  const before = structuredClone({ looped, open, nested, named, filled, odd, chain });
+  const context: Context = {
+    tools: [{ name: 'nested', description: 'Synthetic.', parameters: nested as never }],
+    messages: [
+      {
+        role: 'system',
+        content: 'Synthetic instructions.',
+        toolsAdded: [
+          { name: 'update_workflow', description: 'Synthetic.', parameters: looped as never },
+          { name: 'tree', description: 'Synthetic.', parameters: open as never },
+          { name: 'named', description: 'Synthetic.', parameters: named as never },
+          { name: 'filled', description: 'Synthetic.', parameters: filled as never },
+          { name: 'odd', description: 'Synthetic.', parameters: odd as never },
+          { name: 'chain', description: 'Synthetic.', parameters: chain as never },
+        ],
+        timestamp: 0,
+      },
+      { role: 'user', content: 'Synthetic request.', timestamp: 1 },
+    ],
+  };
+  const request = async (access: ModelAccess) => {
+    const { runtime, model } = await createPiModelRuntime(access);
+    let sent: any;
+    await runtime.completeSimple(model, context, {
+      fetch: async (_input, init) => {
+        sent = JSON.parse(String(init?.body));
+        return Response.json({ error: { message: 'Synthetic refusal' } }, { status: 400 });
+      },
+    });
+    return sent;
+  };
+  const google = (api: 'google-generative-ai' | 'google-vertex') => {
+    const provider = api === 'google-vertex' ? api : 'google';
+    return request({
+      provider,
+      method: 'api_key',
+      effort: 'off',
+      read: async () => ({ type: 'api_key', key: 'AIzaFixtureLoopKey' }),
+      definition: {
+        choice: {
+          id: 'gemini-fixture',
+          name: 'gemini-fixture',
+          efforts: ['off'],
+          images: false,
+          contextWindow: 1_000_000,
+        },
+        spec: {
+          id: 'gemini-fixture',
+          name: 'gemini-fixture',
+          provider,
+          api,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          reasoning: false,
+          input: ['text'],
+          contextWindow: 1_000_000,
+          maxTokens: 8192,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
+    });
+  };
+  const loosened = structuredClone(before) as any;
+  loosened.looped.$defs.__schema0.anyOf[4].additionalProperties = {};
+  loosened.looped.$defs.link.properties.next = { description: 'Next link.' };
+  loosened.nested.properties.tree.properties.next = {};
+  loosened.named.$defs.encoded.properties.next = {};
+  loosened.named.$defs.node.properties.next = {};
+  loosened.named.properties.scoped.properties.next = {};
+  loosened.filled.$defs.list.items = {};
+  loosened.filled.$defs.pair.prefixItems[0] = {};
+  for (const api of ['google-generative-ai', 'google-vertex'] as const) {
+    const declared = Object.fromEntries(
+      (await google(api)).tools[0].functionDeclarations.map(
+        ({ name, parametersJsonSchema }: { name: string; parametersJsonSchema: unknown }) => [
+          name,
+          parametersJsonSchema,
+        ],
+      ),
+    );
+    const opened = Object.keys(declared.chain.$defs).filter(
+      (key) => !declared.chain.$defs[key].properties.n.$ref,
+    );
+    assert.equal(opened.length, 1);
+    const expected = structuredClone(loosened);
+    expected.chain.$defs[opened[0]!].properties.n = {};
+    assert.deepEqual(declared.update_workflow, expected.looped);
+    assert.deepEqual(declared.tree, before.open);
+    assert.deepEqual(declared.nested, expected.nested);
+    assert.deepEqual(declared.named, expected.named);
+    assert.deepEqual(declared.filled, expected.filled);
+    assert.deepEqual(declared.odd, before.odd);
+    assert.deepEqual(declared.chain, expected.chain);
+  }
+  assert.deepEqual({ looped, open, nested, named, filled, odd, chain }, before);
+  const other = await request(smallContextAccess('compatible', 'fixture-gemini', 128_000));
+  assert.deepEqual(
+    Object.fromEntries(
+      other.tools.map(({ function: tool }: { function: { name: string; parameters: unknown } }) => [
+        tool.name,
+        tool.parameters,
+      ]),
+    ),
+    {
+      nested: before.nested,
+      update_workflow: before.looped,
+      tree: before.open,
+      named: before.named,
+      filled: before.filled,
+      odd: before.odd,
+      chain: before.chain,
+    },
+  );
 });

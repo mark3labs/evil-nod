@@ -3,6 +3,7 @@ import { EvilIcon } from '../evil/icon';
 import {
   Suspense,
   createContext,
+  type ComponentType,
   lazy,
   useContext,
   useEffect,
@@ -28,6 +29,8 @@ import {
   PlusIcon,
   PaperPlaneTiltIcon,
   GearIcon,
+  PencilSimpleIcon,
+  TrashIcon,
   XIcon,
   type IconComponent,
 } from '../ui/common-icons';
@@ -39,7 +42,7 @@ import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog';
 import { Loading } from '../ui/loading';
 import { ActionMenuItem, ActionMenuPopup } from '../ui/action-menu';
-import { sortSchedules, sortWork, type WorkView } from './bot-work';
+import { sortSchedules, sortWork, type WorkDialogProps, type WorkView } from './bot-work';
 import { RemoveBotDialog } from './remove-bot-dialog';
 import { usePageData } from '../hooks/use-page-data';
 import { schedulesPath } from '../lib/schedule-reconciliation';
@@ -60,7 +63,6 @@ const CreateBotDialog = lazy(() =>
 const BotPanelContent = lazy(() =>
   import('./bot-settings').then((m) => ({ default: m.BotPanelContent })),
 );
-const WorkDialog = lazy(() => import('./work-dialog'));
 
 function plain(event: MouseEvent) {
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0);
@@ -351,8 +353,12 @@ export function BotNav({
                         </ContextMenu.Trigger>
                       </Tooltip>
                       <ActionMenuPopup label={`${bot.name} options`} align="start" sideOffset={0}>
-                        <ActionMenuItem onClick={() => setEditing(bot)}>Edit nod</ActionMenuItem>
+                        <ActionMenuItem onClick={() => setEditing(bot)}>
+                          <PencilSimpleIcon size="nav" aria-hidden="true" />
+                          Edit nod
+                        </ActionMenuItem>
                         <ActionMenuItem destructive onClick={() => setRemoving(bot)}>
+                          <TrashIcon size="nav" aria-hidden="true" />
                           Remove {bot.name}
                         </ActionMenuItem>
                       </ActionMenuPopup>
@@ -577,6 +583,7 @@ export function PanelProvider({
   tasks,
   activity,
   onAsk,
+  workDialog: WorkDialog,
   children,
 }: {
   path: string;
@@ -587,6 +594,7 @@ export function PanelProvider({
   tasks: Task[];
   activity: Activity[];
   onAsk(text: string): void;
+  workDialog: ComponentType<WorkDialogProps>;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);

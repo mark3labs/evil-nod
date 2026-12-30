@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { connectionCode } from '../../ports/integrations.ts';
 import { serviceFailureReason } from '../analytics-connections.ts';
-import { abortable } from '../abortable.ts';
+import { abortable } from '../../shared/abortable.ts';
 import { appRequestUrl } from '../app-requests.ts';
 import type { createIntegrations } from '../integrations.ts';
 import type { TurnRef } from '../thread.ts';

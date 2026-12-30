@@ -135,6 +135,13 @@ type TurnRow = {
   channel: string;
 };
 
+const jsonbText = (text: string) => toUSVString(text).replaceAll('\0', '\uFFFD');
+
+const jsonbJson = (value: unknown) =>
+  JSON.stringify(value ?? null).replace(/\\(?:\\|u(?:0000|d[89a-f][0-9a-f]{2}))/g, (escape) =>
+    escape === '\\\\' ? escape : '\uFFFD',
+  );
+
 const notRun = (error: unknown) =>
   Boolean(error && typeof error === 'object' && (error as { notRun?: unknown }).notRun === true);
 
@@ -374,10 +381,8 @@ export async function createApprovals(
   const { recordConfirmation, validatePermission } = createApprovalPolicy(pool, ownerId);
   const failureReason = (error: unknown) =>
     Array.from(
-      toUSVString(
-        redact(
-          (error instanceof Error ? error.message : String(error)) || 'The action failed.',
-        ).replaceAll('\0', '\uFFFD'),
+      jsonbText(
+        redact((error instanceof Error ? error.message : String(error)) || 'The action failed.'),
       ),
     )
       .slice(0, 4000)
@@ -431,7 +436,7 @@ export async function createApprovals(
           ? chromeRequestArgs
           : [];
     const loose = ignored.length > 0;
-    let details = options.details ? JSON.stringify(options.details) : undefined;
+    let details = options.details ? jsonbJson(options.details) : undefined;
     turn = { ...turn };
     const allowed = options.allowed === true;
     let needsConfirmation = !allowed;
@@ -774,7 +779,7 @@ export async function createApprovals(
           return { [appConfirmation]: existing.question as string };
         }
         if (options.prepareConfirmation)
-          details = JSON.stringify({
+          details = jsonbJson({
             ...(details ? JSON.parse(details) : {}),
             ...(await options.prepareConfirmation()),
           });
@@ -1139,44 +1144,48 @@ export async function createApprovals(
         })
           .then((result) => ({
             status: 'completed' as const,
-            result: JSON.parse(JSON.stringify(result ?? null)),
+            result: JSON.parse(jsonbJson(result)) as unknown,
           }))
           .catch((error: unknown) => ({
             status: notRun(error) ? ('expired' as const) : ('uncertain' as const),
             error: failureReason(error),
           }));
-    if (!approval.refused) {
-      const updated = await pool.query(
-        "UPDATE approvals SET status=$2,result=$3 WHERE id=$1 AND owner_id=$4 AND status='executing'",
-        [
-          approval.id,
-          outcome.status,
-          JSON.stringify(
-            outcome.status === 'completed' ? outcome.result : { error: outcome.error },
-          ),
-          ownerId,
-        ],
+    const saved = approval.refused
+      ? outcome
+      : ((
+          await pool.query<{ updated: boolean; status: typeof outcome.status; result: unknown }>(
+            `WITH saved AS (UPDATE approvals SET status=$2,result=$3 WHERE id=$1 AND owner_id=$4 AND status='executing' RETURNING status,result)
+             SELECT true AS updated,status,result FROM saved
+             UNION ALL SELECT false,CASE WHEN status='executing' THEN 'uncertain' ELSE status END,result FROM approvals WHERE id=$1 AND owner_id=$4 AND NOT EXISTS (SELECT 1 FROM saved)`,
+            [
+              approval.id,
+              outcome.status,
+              JSON.stringify(
+                outcome.status === 'completed' ? outcome.result : { error: outcome.error },
+              ),
+              ownerId,
+            ],
+          )
+        ).rows[0] ?? outcome);
+    if ('updated' in saved && saved.updated && approval.details?.permissionScope && !signal.aborted)
+      await withTurnLock(turnId, (client) =>
+        recordConfirmation(
+          client,
+          approval.details,
+          outcome.status === 'completed'
+            ? 'Confirmed action completed'
+            : outcome.status === 'expired'
+              ? 'Confirmed action did not run'
+              : 'Confirmed action failed or interrupted (outcome uncertain)',
+        ),
       );
-      if (updated.rowCount && approval.details?.permissionScope && !signal.aborted)
-        await withTurnLock(turnId, (client) =>
-          recordConfirmation(
-            client,
-            approval.details,
-            outcome.status === 'completed'
-              ? 'Confirmed action completed'
-              : outcome.status === 'expired'
-                ? 'Confirmed action did not run'
-                : 'Confirmed action failed or interrupted (outcome uncertain)',
-          ),
-        );
-    }
     changed(
-      outcome.status === 'completed' ? 'executed' : outcome.status,
+      saved.status === 'completed' ? 'executed' : saved.status,
       approval.action,
       approval.turn_source,
     );
     signal.throwIfAborted();
-    return { prompt: confirmedOutcome(approval.action, outcome, true) };
+    return { prompt: confirmedOutcome(approval.action, saved, true) };
   }
 
   async function stoppedOutcomes(turnId: string) {

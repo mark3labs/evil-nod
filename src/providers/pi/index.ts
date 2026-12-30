@@ -834,7 +834,17 @@ export function createPiAgent(options: {
               Math.min(budget.toolOutput.maxTokens, room) / toolCallCount)
         )
           return result;
-        const saved = await output.save(result.content, previewCharacters, signal);
+        const saved = await output.save(
+          result.content,
+          !input.restricted &&
+            result.content.every((part) => part.type === 'text') &&
+            input.workspace.available?.() !== false
+            ? Math.floor(budget.toolOutput.savedTextPreviewCharacters / toolCallCount)
+            : previewCharacters,
+          signal,
+          'outputs',
+          name === 'bash',
+        );
         return {
           ...result,
           content: [
@@ -952,10 +962,12 @@ export function createPiAgent(options: {
       const channelSearch = input.channelSearch && input.restricted && !input.noTools;
       const privateDm = input.privateDm && !input.noTools && !channelSearch;
       const sandboxTools = privateDm
-        ? createSandbox(input.workspace, input.timeZone).filter((tool) => tool.name === 'read')
+        ? createSandbox(input.workspace, input.timeZone, budget.compact).filter(
+            (tool) => tool.name === 'read',
+          )
         : input.restricted
           ? []
-          : createSandbox(input.workspace, input.timeZone);
+          : createSandbox(input.workspace, input.timeZone, budget.compact);
       const byName = new Map(input.tools.map((tool) => [tool.name, tool]));
       const activate = (names: string[]) => {
         if (!activation || !names.length) return;

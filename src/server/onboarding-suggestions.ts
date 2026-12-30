@@ -1,4 +1,3 @@
-import { abortable } from './abortable.ts';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { PoolClient } from 'pg';
@@ -11,6 +10,7 @@ import {
   type TaskSuggestions,
 } from '../shared/onboarding.ts';
 import { senderApps as knownSenders, moreIdeasLine } from '../shared/sender-apps.ts';
+import { abortable } from '../shared/abortable.ts';
 import { localTimestamp } from '../shared/date-locale.ts';
 import { loadConversationLanguage, ownerLanguage } from './communication.ts';
 import { conversationLanguage } from '../shared/conversation-style.ts';
