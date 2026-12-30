@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import {
+  builtinGroups,
   defaultPermissions,
   type PermissionSettings,
   type PermissionContext,
@@ -48,11 +49,11 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
     <>
       <section className="account-region">
         <SettingRow
-          label="Global policy"
-          description="Auto-approve allows all listed tools, including API secret methods, in enabled contexts. New or changed tools stay on Standard."
+          label="Global app policy"
+          description="Auto-approve allows all listed app tools, including API secret methods, in enabled contexts. New or changed tools stay on Standard."
         >
           <Select
-            aria-label="Global policy"
+            aria-label="Global app policy"
             options={policyOptions(policies, total)}
             value={settings.policy}
             onValueChange={(value) =>
@@ -74,7 +75,7 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
       <section className="account-region">
         <h3>Execution contexts</h3>
         <p className="field-hint">
-          When off, Standard applies even if an account or tool has an override.
+          When off, Standard applies to apps and built-in tools regardless of overrides.
         </p>
         {(Object.keys(contexts) as PermissionContext[]).map((key) => (
           <SettingRow key={key} label={contexts[key]}>
@@ -93,7 +94,7 @@ export function Defaults({ settings, edit, catalog }: Editor & { catalog: Accoun
       <section className="account-region">
         <SettingRow
           label="Reset permissions"
-          description="Restore the default policy and contexts and remove all account and tool overrides."
+          description="Restore the default policy and contexts and remove all app and built-in tool overrides."
         >
           <Button
             variant="secondary"
@@ -154,9 +155,7 @@ function Accounts({
       if (entry.policy === 'inherit' && !Object.keys(entry.tools).length) delete draft.accounts[id];
     });
   }
-  const enabled = (Object.keys(contexts) as PermissionContext[])
-    .filter((key) => settings.contexts[key])
-    .map((key) => contexts[key]);
+
   return (
     <>
       <section className="account-region">
@@ -168,7 +167,7 @@ function Accounts({
           onClear={() => setQuery('')}
         />
         <SettingRow
-          label={enabled.length ? `Applies to: ${enabled.join(', ')}` : 'All contexts use Standard'}
+          label={contextSummary(settings)}
           description="Tool overrides take priority. New tools stay outside automatic grants. API secret methods cover all paths on the saved origin. HTTP and CLI connections list only exact checks."
         >
           {(account !== null || tool !== null) && (
@@ -294,23 +293,144 @@ function Accounts({
   );
 }
 
+function contextSummary(settings: PermissionSettings) {
+  const enabled = (Object.keys(contexts) as PermissionContext[])
+    .filter((key) => settings.contexts[key])
+    .map((key) => contexts[key]);
+  return enabled.length ? 'Applies to: ' + enabled.join(', ') : 'All contexts use Standard';
+}
+
+function builtinOptions(ask: boolean) {
+  return (['standard', 'ask', 'deny'] as const)
+    .filter((value) => ask || value !== 'ask')
+    .map((value) => ({ value, label: labels[value] }));
+}
+
+export function Builtins({ settings, edit }: Editor) {
+  const search = useSyncExternalStore(subscribe, () => location.search);
+  const target = new URLSearchParams(search);
+  const account = target.get('account');
+  const operation = target.get('tool');
+  const { builtins } = settings;
+  function update(id: string, value: PermissionSettings['builtins'][string] | 'inherit') {
+    edit((draft) => {
+      if (value === 'inherit') delete draft.builtins[id];
+      else draft.builtins[id] = value;
+    });
+  }
+  return (
+    <>
+      <section className="account-region">
+        <SettingRow
+          label={contextSummary(settings)}
+          description="Operations inherit their group policy unless overridden. Always ask is available only for operations that support confirmation."
+        >
+          {account && (
+            <Button variant="secondary" onClick={() => navigate('/evil-settings/builtins')}>
+              Show all
+            </Button>
+          )}
+        </SettingRow>
+      </section>
+      {builtinGroups
+        .filter((group) => !account || group.id === account)
+        .map((group) => {
+          const base = builtins[group.id] ?? 'standard';
+          const ask = group.tools.every((tool) => tool.ask);
+          const count = group.tools.filter((tool) => builtins[tool.id]).length;
+          return (
+            <section className="account-region" key={group.id}>
+              <h3>{group.label}</h3>
+              <SettingRow
+                label="Group policy"
+                description={!ask ? 'Not all operations support confirmation.' : undefined}
+              >
+                <Select
+                  aria-label={group.label + ' group policy'}
+                  options={builtinOptions(ask)}
+                  value={base}
+                  onValueChange={(value) =>
+                    update(group.id, value === 'standard' ? 'inherit' : value)
+                  }
+                />
+              </SettingRow>
+              <details className="evil-tools" open={!!account || undefined}>
+                <summary>
+                  Individual operations · {count} {count === 1 ? 'override' : 'overrides'}
+                </summary>
+                {group.tools
+                  .filter((tool) => !account || !operation || operation === tool.id)
+                  .map((tool) => {
+                    const value = builtins[tool.id];
+                    return (
+                      <SettingRow
+                        key={tool.id}
+                        label={tool.label}
+                        description={
+                          value ? labels[value] + ' · operation' : labels[base] + ' · group'
+                        }
+                      >
+                        <Select
+                          aria-label={group.label + ' · ' + tool.label}
+                          options={[
+                            { value: 'inherit' as const, label: labels.inherit },
+                            ...builtinOptions(tool.ask),
+                          ]}
+                          value={value ?? 'inherit'}
+                          onValueChange={(policy) => update(tool.id, policy)}
+                        />
+                      </SettingRow>
+                    );
+                  })}
+              </details>
+              {(builtins[group.id] || count > 0) && (
+                <SettingRow
+                  label="Reset group"
+                  description="Restore Standard and remove all operation overrides in this group."
+                >
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      edit((draft) => {
+                        delete draft.builtins[group.id];
+                        for (const tool of group.tools) delete draft.builtins[tool.id];
+                      })
+                    }
+                  >
+                    Reset group
+                  </Button>
+                </SettingRow>
+              )}
+            </section>
+          );
+        })}
+    </>
+  );
+}
+
 export function History({ catalog, history }: Permissions) {
   return (
     <section className="account-region">
       <p className="field-hint">
-        Last 100 app decisions. An allowed action can still fail before it completes.
+        Last 100 app and built-in tool decisions. An allowed action can still fail before it
+        completes.
       </p>
       {!history.length && <p role="status">No permission decisions yet.</p>}
       {history.map((event, index) => {
         const account = catalog.find((item) => item.account === event.account);
-        const tool = account?.tools.find((item) => item.tool === event.tool);
+        const group = builtinGroups.find((item) => item.id === event.account);
+        const tool = group
+          ? group.tools.find((item) => item.id === event.tool)
+          : account?.tools.find((item) => item.tool === event.tool);
         return (
           <SettingRow
             key={index}
             label={event.policy}
             description={
               <>
-                {account?.label ?? 'Unavailable account'} · {tool?.label ?? 'Unlisted tool'}
+                {group?.label ?? account?.label ?? 'Unavailable account'} ·{' '}
+                {tool?.label ?? 'Unlisted tool'}
                 <br />
                 {new Date(event.at).toLocaleString()} · {event.context} · {event.source}
               </>
@@ -320,7 +440,12 @@ export function History({ catalog, history }: Permissions) {
               <Button
                 variant="secondary"
                 onClick={() =>
-                  navigate(`/evil-settings/apps?account=${event.account}&tool=${event.tool}`)
+                  navigate(
+                    '/evil-settings/' +
+                      (group ? 'builtins' : 'apps') +
+                      '?' +
+                      new URLSearchParams({ account: event.account, tool: event.tool }),
+                  )
                 }
               >
                 Manage

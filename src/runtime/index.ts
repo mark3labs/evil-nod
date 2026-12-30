@@ -1019,6 +1019,10 @@ export function createAgentRuntime(dependencies: {
             throw new Error(
               'A failed app read blocked this scheduled run. Send a final result only with scheduleCompleted true after another tool fulfilled the schedule. Otherwise end without a final reply: Nod reports the failure to the owner.',
             );
+          if (name !== 'browser' && context.checkBuiltin) {
+            await context.checkBuiltin(name, typeof action === 'string' ? action : undefined);
+            assertActive();
+          }
           const runNested = () => untilAborted(nestedCalls.run(nested, execute), signal);
           const output =
             (name === 'bash' || name === 'apps') && context.holdProgress

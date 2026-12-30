@@ -86,6 +86,7 @@ export function registerLocalAccess(
     '/evil-settings',
     '/evil-settings/permissions',
     '/evil-settings/apps',
+    '/evil-settings/builtins',
     '/evil-settings/history',
     '/evil-settings/connectors',
     '/settings',

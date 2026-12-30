@@ -9,6 +9,7 @@ import { createGatewayManager } from './evil/gateway-manager.ts';
 import { createGatewayRuntime } from './evil/gateway-runtime.ts';
 import { homedir } from 'node:os';
 import { createPermissionCatalog } from './evil/catalog.ts';
+import { builtinPermissions } from './evil/builtins.ts';
 import { permissionReview } from './evil/review.ts';
 import { registerPermissions } from './evil/permissions.ts';
 import { transaction, afterCommit } from './transaction.ts';
@@ -2505,7 +2506,9 @@ async function initializeApplication(
         : adapters.classificationCurator
           ? ledger.curator(adapters.classificationCurator)
           : curator;
+  const builtins = builtinPermissions(pool, ownerId, turnOrigin, withTurnLock);
   trust = createTrust({
+    builtins,
     pool,
     ownerId,
     review: async (instructions, input, signal, question, responseSchema) => {
@@ -2912,6 +2915,7 @@ async function initializeApplication(
           throw error;
         }
       },
+      checkBuiltin: builtins.before,
       browserStep: async (turn, request, signal, admit) => {
         const args = browserStepArgs(request);
         const verdict = await trust.check(turn, 'NOD_browser', args, signal);
