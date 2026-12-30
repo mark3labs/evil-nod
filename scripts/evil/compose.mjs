@@ -8,9 +8,7 @@ for (const name of ['server', 'browser', 'workspace', 'runtime']) {
   delete services[name].build;
   services[name].image = `ghcr.io/mark3labs/evil-nod-${name}:\${NOD_IMAGE_TAG:-latest}`;
 }
-services.runtime.volumes = services.runtime.volumes.filter(
-  (mount) => !mount.includes('docker-proxy.mjs'),
-);
+delete services.runtime.pull_policy;
 services['workspace-network'].image = services.workspace.image;
 delete services['workspace-network'].pull_policy;
 delete services.https;
