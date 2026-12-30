@@ -10,6 +10,7 @@ export async function respondPrivate(
   dependencies: Pick<
     ThreadDependencies,
     | 'runTurn'
+    | 'checkBuiltin'
     | 'workModel'
     | 'taskLedger'
     | 'manage'
@@ -33,6 +34,7 @@ export async function respondPrivate(
   await check();
   const result = await dependencies.runTurn({
     privateDm: check,
+    checkBuiltin: dependencies.checkBuiltin?.bind(undefined, turnId),
     threadId: turn.threadId,
     sessionId,
     turnId,

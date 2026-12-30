@@ -18399,6 +18399,11 @@ test('private Slack DMs use the selected bot and private context without grantin
             assert.match(text, /synthetic-job/);
             assert.match(text, /synthetic-history/);
             assert.match(text, /synthetic-dm/);
+            for (const name of ['read', 'web_search', 'fetch_content'])
+              await assert.rejects(
+                input.runTool(name, {}, async () => assert.fail()),
+                /denied by background policy/,
+              );
             revoked = true;
             for (const name of ['read', 'web_search', 'fetch_content'])
               await assert.rejects(
@@ -18426,6 +18431,12 @@ test('private Slack DMs use the selected bot and private context without grantin
       if (revoked) throw new Error('revoked');
     },
     {
+      async checkBuiltin(id, name) {
+        assert.equal(id, turnId);
+        if (!revoked && ['read', 'web_search', 'fetch_content'].includes(name))
+          throw new Error('denied by background policy');
+        return false;
+      },
       async runTurn(ctx) {
         assert.equal(ctx.promptFrom, undefined);
         await assert.rejects(ctx.manage('schedule_create', {}));
