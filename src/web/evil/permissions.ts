@@ -139,17 +139,22 @@ export function changes(saved: PermissionSettings, next: PermissionSettings, cat
     }
   }
   for (const group of builtinGroups) {
-    const describe = ({ builtins }: PermissionSettings, id: string) => {
+    const describe = ({ builtins }: PermissionSettings, id: string, eligible = true) => {
       const value = builtins[id];
       if (value) return labels[value];
+      const parent = builtins[group.id] ?? 'standard';
       return id === group.id
         ? 'Standard (default)'
-        : `Inherit: ${labels[builtins[group.id] ?? 'standard']}`;
+        : `Inherit: ${labels[parent === 'auto' && !eligible ? 'standard' : parent]}`;
     };
     add(group.label, describe(saved, group.id), describe(next, group.id));
     for (const tool of group.tools) {
       if (saved.builtins[tool.id] !== next.builtins[tool.id])
-        add(`${group.label} · ${tool.label}`, describe(saved, tool.id), describe(next, tool.id));
+        add(
+          `${group.label} · ${tool.label}`,
+          describe(saved, tool.id, tool.auto),
+          describe(next, tool.id, tool.auto),
+        );
     }
   }
   return list;

@@ -104,6 +104,20 @@ export function builtinPermissions(
       revision,
       ask: decision?.policy === 'ask',
       rule: grant ? `Allowed by Evil Settings: ${grant.tool}` : undefined,
+      async dispatch<T>(start: () => Promise<T>) {
+        const { result } = await lock(turnId, async (client) => {
+          await store.validate(client, revision);
+          return {
+            result: start().then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            ),
+          };
+        });
+        const outcome = await result;
+        if ('error' in outcome) throw outcome.error;
+        return outcome.value;
+      },
       async validate(client: PoolClient, automatic: boolean) {
         await store.validate(client, revision);
         if (grant && automatic)

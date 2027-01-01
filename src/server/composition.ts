@@ -3316,6 +3316,7 @@ async function initializeApplication(
           binding: string | undefined,
           work: 'read' | 'background' | 'action',
           validate?: (client: import('pg').PoolClient) => Promise<void>,
+          dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>,
         ) => {
           try {
             return await integrations.execute(
@@ -3326,6 +3327,9 @@ async function initializeApplication(
               options.signal,
               binding,
               work,
+              false,
+              undefined,
+              dispatchLocal,
             );
           } catch (error) {
             if (scheduled && work === 'action' && sendsEmail(action)) {
@@ -3617,6 +3621,7 @@ async function initializeApplication(
               confirmationSession.executionBinding ?? permission?.binding,
               !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action',
               validate,
+              verdict.confirm ? undefined : verdict.dispatchLocal,
             );
             await ledger.action(
               turn.turnId,

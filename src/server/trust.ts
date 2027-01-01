@@ -132,6 +132,7 @@ export function createTrust(options: {
   ): Promise<
     | {
         confirm: false;
+        dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>;
         basis: TrustBasis;
         chatRevision?: string;
         instructionChange?: InstructionChange;
@@ -447,7 +448,13 @@ export function createTrust(options: {
           );
       });
       unchanged();
-      return { confirm: false, basis, ...revision, ...instructionChange };
+      return {
+        confirm: false,
+        basis,
+        ...revision,
+        ...instructionChange,
+        ...(grant && action.startsWith('LOCAL_FILES_') ? { dispatchLocal: builtin?.dispatch } : {}),
+      };
     }
     if (
       (['schedule', 'event'].includes(origin.source) || origin.scheduledResume) &&

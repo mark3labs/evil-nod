@@ -1772,6 +1772,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     signal?: AbortSignal,
     expectedBinding?: string,
     beforeDispatch?: () => Promise<void>,
+    dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>,
   ) {
     if (isLocalFilesAction(action)) {
       assertOwner(ownerId);
@@ -1779,14 +1780,15 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       const localFiles = options.localFiles;
       if (!localFiles) throw new IntegrationError('Local files are unavailable.', 503);
       await localFiles.assertStartedByOwner(turn);
+      const start = () =>
+        localFiles.execute(action, args, {
+          signal,
+          read: (input) => workspaceBytes(turn, input, signal),
+        });
       return withServiceAnalytics(
         options.analytics,
         { connection_method: 'local', consentRevision: options.analyticsConsent?.().revision },
-        () =>
-          localFiles.execute(action, args, {
-            signal,
-            read: (input) => workspaceBytes(turn, input, signal),
-          }),
+        dispatchLocal ? () => dispatchLocal(start) : start,
         signal,
         (result) => !(result as { failed?: unknown[] }).failed?.length,
       );
@@ -1872,6 +1874,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
     work: 'read' | 'background' | 'action' = 'action',
     discovery = false,
     beforeDispatch?: () => Promise<void>,
+    dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>,
   ) {
     assertOwner(ownerId);
     signal?.throwIfAborted();
@@ -2157,6 +2160,7 @@ export async function createIntegrations(pool: Pool, options: IntegrationOptions
       signal,
       expectedBinding,
       beforeDispatch,
+      dispatchLocal,
     );
   }
 

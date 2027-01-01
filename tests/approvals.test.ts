@@ -1830,12 +1830,13 @@ test(
         const store = createPermissionStore(db.pool, ownerId);
         await store.initialize();
         const previous = await store.read();
-        const saved = await store.save(previous.revision, {
+        let saved = await store.save(previous.revision, {
           ...previous.settings,
           builtins: {
             browser: 'auto',
             'browser.upload': 'ask',
             'notification_preferences.update': 'auto',
+            'files.read': 'auto',
           },
         });
         let reviews = 0;
@@ -1868,6 +1869,20 @@ test(
             true,
           );
           assert.equal(reviews, 1);
+          const read = await checker.check(turn, 'LOCAL_FILES_READ', { path: 'synthetic.txt' });
+          assert.ok(!read.confirm && read.dispatchLocal);
+          saved = await store.save(saved.revision, {
+            ...saved.settings,
+            builtins: { 'files.read': 'deny' },
+          });
+          let started = false;
+          await assert.rejects(
+            read.dispatchLocal(async () => {
+              started = true;
+            }),
+            { notRun: true },
+          );
+          assert.equal(started, false);
         } finally {
           await store.save(saved.revision, previous.settings);
           await finish(turn.turnId, 'succeeded');
