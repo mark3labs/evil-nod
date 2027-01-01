@@ -349,7 +349,7 @@ export default function EvilSettings({
             <DialogDescription>
               {exit
                 ? 'Leaving will discard your edits.'
-                : 'Saving invalidates pending app and built-in confirmations tied to these permissions. Auto-approve bypasses the trust check for listed app tools in enabled contexts.'}
+                : 'Saving invalidates pending app and built-in confirmations tied to these permissions. Auto-approve skips model review for eligible built-in operations and listed app tools in enabled contexts.'}
             </DialogDescription>
             {!exit && data && settings && (
               <p>Apps: {coverage(settings, data.catalog).summary} · after saving</p>

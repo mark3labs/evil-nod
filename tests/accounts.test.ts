@@ -9599,12 +9599,22 @@ test('built-ins never inherit app grants or accept unsupported confirmation mode
   const settings = permissionSettings.parse(legacy);
   assert.equal(resolveBuiltin(settings, 'task', 'browser.click'), undefined);
   for (const builtins of [
-    { browser: 'auto' },
+    { 'browser.pay': 'auto' },
+    { 'schedule.create': 'auto' },
     { 'browser.open': 'ask' },
     { browser: 'ask' },
     { unknown: 'deny' },
   ])
     assert.equal(permissionSettings.safeParse({ ...legacy, builtins }).success, false);
+  const granted = permissionSettings.parse({
+    ...legacy,
+    builtins: { browser: 'auto', 'browser.upload': 'deny', 'files.read': 'auto' },
+  });
+  assert.equal(resolveBuiltin(granted, 'task', 'browser.click')?.policy, 'auto');
+  assert.equal(resolveBuiltin(granted, 'task', 'browser.upload')?.policy, 'deny');
+  assert.equal(resolveBuiltin(granted, 'task', 'browser.sign_in'), undefined);
+  assert.equal(resolveBuiltin(granted, 'conversation', 'files.read')?.policy, 'auto');
+  assert.equal(resolveBuiltin(granted, 'background', 'files.read'), undefined);
   settings.builtins = { browser: 'deny', 'browser.click': 'ask', 'browser.open': 'standard' };
   assert.equal(resolveBuiltin(settings, 'task', 'browser.click')?.policy, 'ask');
   assert.equal(resolveBuiltin(settings, 'task', 'browser.open'), undefined);

@@ -8,9 +8,9 @@ import { createPermissionStore } from './permissions.ts';
 import { permissionContext } from './review.ts';
 import type { turnOrigin } from '../approvals.ts';
 
-const operations = new Map<string, string>();
+const operations = new Map<string, { group: string; auto: boolean }>();
 for (const group of builtinGroups)
-  for (const tool of group.tools) operations.set(tool.id, group.id);
+  for (const tool of group.tools) operations.set(tool.id, { group: group.id, auto: tool.auto });
 
 function management(action: string) {
   for (const prefix of ['schedule', 'notification_preferences'])
@@ -47,10 +47,11 @@ export function resolveBuiltin(
   context: PermissionContext,
   tool: string,
 ) {
-  const account = operations.get(tool);
-  if (!account || !settings.contexts[context]) return;
+  const operation = operations.get(tool);
+  if (!operation || !settings.contexts[context]) return;
+  const account = operation.group;
   const policy = settings.builtins[tool] ?? settings.builtins[account];
-  if (!policy || policy === 'standard') return;
+  if (!policy || policy === 'standard' || (policy === 'auto' && !operation.auto)) return;
   return {
     policy,
     scope: {
@@ -72,7 +73,7 @@ export function builtinPermissions(
   const store = createPermissionStore(pool, ownerId);
   async function check(turnId: string, tool: string | undefined, origin?: Origin) {
     if (!tool) return;
-    const group = operations.get(tool);
+    const group = operations.get(tool)?.group;
     if (!group) return;
     const { settings, revision } = await store.read();
     if (!origin && !settings.builtins[tool] && !settings.builtins[group]) return;
@@ -93,7 +94,25 @@ export function builtinPermissions(
           notRun: true,
         });
     }
-    return { revision, ask: decision?.policy === 'ask' };
+    const grant =
+      decision?.policy === 'auto' &&
+      origin &&
+      ['user', 'task', 'schedule', 'event'].includes(origin.source)
+        ? decision.scope
+        : undefined;
+    return {
+      revision,
+      ask: decision?.policy === 'ask',
+      rule: grant ? `Allowed by Evil Settings: ${grant.tool}` : undefined,
+      async validate(client: PoolClient, automatic: boolean) {
+        await store.validate(client, revision);
+        if (grant && automatic)
+          await store.record(client, {
+            ...grant,
+            policy: 'Allowed by Evil Settings: built-in grant',
+          });
+      },
+    };
   }
   return {
     async before(turnId: string, name: string, action?: string) {
@@ -102,6 +121,5 @@ export function builtinPermissions(
     review(turnId: string, origin: Origin, action: string, args: Record<string, unknown>) {
       return check(turnId, reviewedOperation(action, args), origin);
     },
-    validate: store.validate,
   };
 }

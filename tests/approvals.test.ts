@@ -1823,6 +1823,56 @@ test(
           };
         },
       });
+      await t.test('built-in grants skip the model only for eligible operations', async () => {
+        const { builtinPermissions } = await import('../src/server/evil/builtins.ts');
+        const { createPermissionStore } = await import('../src/server/evil/permissions.ts');
+        const { turnOrigin } = await import('../src/server/approvals.ts');
+        const store = createPermissionStore(db.pool, ownerId);
+        await store.initialize();
+        const previous = await store.read();
+        const saved = await store.save(previous.revision, {
+          ...previous.settings,
+          builtins: {
+            browser: 'auto',
+            'browser.upload': 'ask',
+            'notification_preferences.update': 'auto',
+          },
+        });
+        let reviews = 0;
+        const checker = createTrust({
+          pool: db.pool,
+          ownerId,
+          builtins: builtinPermissions(db.pool, ownerId, turnOrigin, thread.withTurnLock),
+          review: async () => {
+            reviews++;
+            return { run: false };
+          },
+        });
+        const turn = await begin('Synthetic browser operation');
+        try {
+          assert.equal(
+            (await checker.check(turn, 'NOD_browser', { step: 'click' })).confirm,
+            false,
+          );
+          assert.equal(
+            (await checker.check(turn, 'NOD_browser', { step: 'upload' })).confirm,
+            true,
+          );
+          assert.equal(reviews, 0);
+          assert.equal(
+            (
+              await checker.check(turn, 'NOD_notification_preferences_update', {
+                rules: 'Synthetic rule',
+              })
+            ).confirm,
+            true,
+          );
+          assert.equal(reviews, 1);
+        } finally {
+          await store.save(saved.revision, previous.settings);
+          await finish(turn.turnId, 'succeeded');
+        }
+      });
       await t.test(
         'e2e curators classify typed approval replies without a live model',
         async (t) => {
