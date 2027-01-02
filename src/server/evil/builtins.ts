@@ -104,6 +104,7 @@ export function builtinPermissions(
       revision,
       ask: decision?.policy === 'ask',
       rule: grant ? `Allowed by Evil Settings: ${grant.tool}` : undefined,
+      validateWrite: (client: PoolClient) => store.validate(client, revision),
       async dispatch<T>(start: () => Promise<T>) {
         const { result } = await lock(turnId, async (client) => {
           await store.validate(client, revision);

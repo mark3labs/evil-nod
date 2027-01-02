@@ -1839,6 +1839,8 @@ test(
             'files.read': 'auto',
             'chrome.click': 'auto',
             'computer.press': 'auto',
+            'settings.limits_update': 'auto',
+            'schedule.pause': 'auto',
           },
         });
         let reviews = 0;
@@ -1871,7 +1873,12 @@ test(
             true,
           );
           assert.equal(reviews, 1);
+          const writes = [
+            await checker.check(turn, 'NOD_limits_update', {}),
+            await checker.check(turn, 'NOD_schedule_pause', {}),
+          ];
           const grants = [
+            await checker.check(turn, 'NOD_browser', { step: 'click' }),
             await checker.check(turn, 'LOCAL_FILES_READ', { path: 'synthetic.txt' }),
             await checker.check(turn, 'CHROME_CLICK', { target: 'synthetic' }),
             await checker.check(turn, 'COMPUTER_PRESS', { target: 'synthetic' }),
@@ -1879,8 +1886,21 @@ test(
           assert.equal(reviews, 1);
           saved = await store.save(saved.revision, {
             ...saved.settings,
-            builtins: { 'files.read': 'deny', 'chrome.click': 'deny', 'computer.press': 'deny' },
+            builtins: {
+              browser: 'deny',
+              settings: 'deny',
+              schedule: 'deny',
+              'files.read': 'deny',
+              'chrome.click': 'deny',
+              'computer.press': 'deny',
+            },
           });
+          for (const write of writes) {
+            assert.ok(!write.confirm && write.validateWrite);
+            await assert.rejects(thread.withTurnLock(turn.turnId, write.validateWrite), {
+              notRun: true,
+            });
+          }
           for (const grant of grants) {
             assert.ok(!grant.confirm && grant.dispatchLocal);
             let started = false;

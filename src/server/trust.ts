@@ -132,6 +132,7 @@ export function createTrust(options: {
   ): Promise<
     | {
         confirm: false;
+        validateWrite?: (client: PoolClient) => Promise<void>;
         dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>;
         basis: TrustBasis;
         chatRevision?: string;
@@ -453,7 +454,9 @@ export function createTrust(options: {
         basis,
         ...revision,
         ...instructionChange,
-        ...(grant ? { dispatchLocal: builtin?.dispatch } : {}),
+        ...(grant
+          ? { dispatchLocal: builtin?.dispatch, validateWrite: builtin?.validateWrite }
+          : {}),
       };
     }
     if (

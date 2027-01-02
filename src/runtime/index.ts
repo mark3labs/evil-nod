@@ -1610,6 +1610,7 @@ export function createAgentRuntime(dependencies: {
                   const step = await context.browserStep!(request, ownerGate());
                   if (typeof step !== 'object' || !('record' in step)) return step;
                   return {
+                    dispatch: step.dispatch,
                     record: async () => {
                       await step.record();
                       actedOutside = true;

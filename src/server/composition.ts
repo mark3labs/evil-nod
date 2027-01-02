@@ -2092,7 +2092,10 @@ async function initializeApplication(
                     () => provenance.signal?.aborted === true,
                   )
                 : action === 'NOD_limits_update'
-                  ? withTurnLock(turnLock, (client) => ledger.setLimits(args, 'agent', client))
+                  ? withTurnLock(turnLock, async (client) => {
+                      await provenance.validateWrite?.(client);
+                      return ledger.setLimits(args, 'agent', client);
+                    })
                   : action === 'NOD_skill_add'
                     ? withTurnLock(turnLock, (client) => addedSkills.addDraft(args, client))
                     : scheduleWrite
@@ -2105,10 +2108,17 @@ async function initializeApplication(
                               );
                             return withTurnLock(
                               turnLock,
-                              (locked) =>
-                                personal.manage(action.slice('NOD_'.length), args, provenance, {
-                                  client: locked,
-                                }),
+                              async (locked) => {
+                                await provenance.validateWrite?.(locked);
+                                return personal.manage(
+                                  action.slice('NOD_'.length),
+                                  args,
+                                  provenance,
+                                  {
+                                    client: locked,
+                                  },
+                                );
+                              },
                               client,
                             );
                           },
@@ -2116,8 +2126,9 @@ async function initializeApplication(
                           provenance.signal,
                         )
                       : lockedWrite
-                        ? withTurnLock(turnLock, (client) =>
-                            personal.manage(action.slice('NOD_'.length), args, provenance, {
+                        ? withTurnLock(turnLock, async (client) => {
+                            await provenance.validateWrite?.(client);
+                            return personal.manage(action.slice('NOD_'.length), args, provenance, {
                               client,
                               ...(provenance.details?.currentNotificationRule === undefined
                                 ? {}
@@ -2129,8 +2140,8 @@ async function initializeApplication(
                               ...(provenance.details?.currentRules === undefined
                                 ? {}
                                 : { expectedRules: String(provenance.details.currentRules) }),
-                            }),
-                          )
+                            });
+                          })
                         : action.startsWith('NOD_')
                           ? personal.manage(action.slice('NOD_'.length), args, provenance)
                           : (async () => {
@@ -2881,6 +2892,7 @@ async function initializeApplication(
             priorMessageId,
             priorHandoff,
             sourcePrompt,
+            verdict.validateWrite,
           );
         }
         return tasks.execute(
@@ -2992,6 +3004,7 @@ async function initializeApplication(
           if (verdict.basis.kind === 'read') return 'run';
           const basis = verdict.basis;
           const allowed = {
+            dispatch: verdict.dispatchLocal,
             record: () =>
               ledger.action(turn.turnId, 'NOD_browser', basis, actionTarget('NOD_browser', args)),
           };
@@ -3486,7 +3499,9 @@ async function initializeApplication(
           const { admit } = options;
           return approvals.request(turn, update, input, {
             allowed: !verdict.confirm,
-            ...(verdict.confirm ? {} : { basis: verdict.basis }),
+            ...(verdict.confirm
+              ? {}
+              : { basis: verdict.basis, validateWrite: verdict.validateWrite }),
             signal: options.signal,
             admit: admit && ((asks, read) => admit(asks, read, update)),
             details: {

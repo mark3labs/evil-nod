@@ -3399,6 +3399,10 @@ test('built-in restrictions apply inside browser scripts, to normally skipped co
         /subagent/,
       );
       await assert.rejects(
+        call(tools, 'browser', { action: 'click', selector: '@field' }),
+        /revoked/,
+      );
+      await assert.rejects(
         session.runTool('bash', { command: 'true' }, async () => {
           executed.push('bash');
           return { content: [], details: {} };
@@ -3415,7 +3419,13 @@ test('built-in restrictions apply inside browser scripts, to normally skipped co
       },
       browserStep: async ({ step }) => {
         checked.push(step.action);
-        return 'refused';
+        if (checked.length === 1) return 'refused';
+        return {
+          record: async () => {},
+          dispatch: async () => {
+            throw new Error('revoked');
+          },
+        };
       },
     },
     {
@@ -3432,7 +3442,7 @@ test('built-in restrictions apply inside browser scripts, to normally skipped co
       }),
     },
   );
-  assert.deepEqual(checked, ['click']);
+  assert.deepEqual(checked, ['click', 'click']);
   assert.deepEqual(executed, []);
 });
 

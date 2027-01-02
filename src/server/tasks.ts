@@ -1484,14 +1484,16 @@ export function createTasks(options: {
     priorMessageId?: string,
     priorHandoff?: boolean,
     sourcePrompt?: string,
+    validateWrite?: (client: PoolClient) => Promise<void>,
   ) {
     const capture = snapshotAnalytics(options.analytics);
     const result = await transaction(async (client) => {
       await lockThread(client);
       return withTurnLock(
         turn.turnId,
-        () =>
-          act(
+        async () => {
+          await validateWrite?.(client);
+          return act(
             client,
             turn,
             raw,
@@ -1500,7 +1502,8 @@ export function createTasks(options: {
             priorMessageId,
             priorHandoff,
             sourcePrompt,
-          ),
+          );
+        },
         client,
       );
     }, pool);

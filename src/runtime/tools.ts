@@ -1490,6 +1490,7 @@ export function nodTools(
       full: Boolean(step.full) || step.action === 'snapshot',
     });
   };
+  const direct = <T>(start: () => Promise<T>) => start();
   const check = async (
     step: BrowserStep['step'],
     checkSignal: AbortSignal = signal,
@@ -1499,6 +1500,7 @@ export function nodTools(
         binding: { expectOrigin?: string; expectUrl?: string; expectTarget?: string };
         choice?: string;
         record?: () => Promise<void>;
+        dispatch?: typeof direct;
       }
     | { output: unknown }
   > => {
@@ -1560,7 +1562,7 @@ export function nodTools(
     if (verdict === 'run' || (typeof verdict === 'object' && 'record' in verdict)) {
       leftFrom = leaving(page);
       return {
-        ...(verdict === 'run' ? {} : { record: verdict.record }),
+        ...(verdict === 'run' ? {} : { record: verdict.record, dispatch: verdict.dispatch }),
         binding: {
           expectOrigin: page.origin,
           expectUrl: page.url,
@@ -1595,21 +1597,23 @@ export function nodTools(
     if ('output' in checked) return { output: checked.output };
     if (moves.has(step.action) && typed.length)
       leftFrom = await computer.currentPage(browserId).then(leaving, () => undefined);
-    started?.();
     const shouldSkipObserve =
       options?.observe === false &&
       step.action !== 'snapshot' &&
       step.action !== 'evaluate' &&
       step.action !== 'tab_list';
-    const page = await computer.act(
-      browserId,
-      {
-        ...step,
-        ...checked.binding,
-        ...(shouldSkipObserve ? { observe: false } : {}),
-      },
-      activeSignal,
-    );
+    const page = await (checked.dispatch ?? direct)(() => {
+      started?.();
+      return computer.act(
+        browserId,
+        {
+          ...step,
+          ...checked.binding,
+          ...(shouldSkipObserve ? { observe: false } : {}),
+        },
+        activeSignal,
+      );
+    });
     if ('record' in checked) await checked.record?.();
     return { page, choice: checked.choice };
   };
@@ -1937,10 +1941,12 @@ export function nodTools(
           const ask = await context.checkBuiltin?.('browser', 'click');
           const checked = await check({ action: 'click', selector: rest.selector }, signal, ask);
           if ('output' in checked) return checked.output;
-          file = await computer.download(
-            browserId,
-            { selector: rest.selector, name, ...checked.binding },
-            signal,
+          file = await (checked.dispatch ?? direct)(() =>
+            computer.download(
+              browserId,
+              { selector: rest.selector, name, ...checked.binding },
+              signal,
+            ),
           );
           await checked.record?.();
         }
@@ -1955,10 +1961,13 @@ export function nodTools(
         const bytes = await context.readWorkspaceFile(rest.path, fileBytes);
         const checked = await check({ action, selector: rest.selector, path: rest.path });
         if ('output' in checked) return checked.output;
-        const page = await computer.upload(
-          browserId,
-          { selector: rest.selector, name: basename(rest.path), bytes, ...checked.binding },
-          signal,
+        const { selector, path } = rest;
+        const page = await (checked.dispatch ?? direct)(() =>
+          computer.upload(
+            browserId,
+            { selector, name: basename(path), bytes, ...checked.binding },
+            signal,
+          ),
         );
         await checked.record?.();
         return observed({ action }, page);
