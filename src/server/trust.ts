@@ -132,6 +132,8 @@ export function createTrust(options: {
   ): Promise<
     | {
         confirm: false;
+        validateWrite?: (client: PoolClient) => Promise<void>;
+        dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>;
         basis: TrustBasis;
         chatRevision?: string;
         instructionChange?: InstructionChange;
@@ -254,6 +256,9 @@ export function createTrust(options: {
           : {}),
       },
     };
+    const replacesInstruction = Boolean(
+      change && (action === 'NOD_schedule_create' || typeof change.changes.prompt === 'string'),
+    );
     const { words } = captured;
     let previousEvidence = change?.evidence;
     let replacementNeedsApproval = false;
@@ -335,9 +340,6 @@ export function createTrust(options: {
         throw new Error('The owner rules changed while this action was being checked.');
       return { confirm: false, basis: cachedBasis, ...revision };
     }
-    const replacesInstruction = Boolean(
-      change && (action === 'NOD_schedule_create' || typeof change.changes.prompt === 'string'),
-    );
     const sources = validTrustSources(
       {
         ...words,
@@ -345,14 +347,23 @@ export function createTrust(options: {
       },
       { replacesInstruction },
     );
+    const grant =
+      builtin?.rule && !permission && !alwaysAsk && !replacementNeedsApproval
+        ? evaluateTrustBasis(
+            { run: true, source: 'rules' },
+            { userRules: builtin.rule, action: { name: action, arguments: args } },
+            { replacesInstruction },
+          ).basis
+        : undefined;
     const instructions = [
       checkInstructions,
       ...(words.scheduledInstructions || change ? [ownerInstructionPolicy] : []),
       ...(rules || 'currentRules' in args ? [rulesInstructions] : []),
     ].join('\n');
     let failure: { error: unknown } | undefined;
-    const answer =
-      replacementNeedsApproval || alwaysAsk
+    const answer = grant
+      ? undefined
+      : replacementNeedsApproval || alwaysAsk
         ? { run: false }
         : await review(instructions, input, signal, undefined, trustResponseSchema(sources)).catch(
             (error: unknown) => {
@@ -363,14 +374,16 @@ export function createTrust(options: {
           );
     signal?.throwIfAborted();
     unchanged();
-    const evaluated = evaluateTrustBasis(
-      answer,
-      {
-        ...words,
-        action: { name: action, arguments: args },
-      },
-      { replacesInstruction },
-    );
+    const evaluated = grant
+      ? { basis: grant }
+      : evaluateTrustBasis(
+          answer,
+          {
+            ...words,
+            action: { name: action, arguments: args },
+          },
+          { replacesInstruction },
+        );
     const basis = evaluated.basis;
     const verdict = (answer as { run?: unknown } | undefined)?.run;
     if (permission && !basis) {
@@ -427,7 +440,7 @@ export function createTrust(options: {
         readSourceCache.set(readSourceKey, basis);
       }
       await withTurnLock(turn.turnId, async (client) => {
-        if (builtin) await options.builtins!.validate(client, builtin.revision);
+        await builtin?.validate(client, !!grant);
         if (permission) await permission.record(client, allowedPolicy(permission, basis));
         if (basis.kind !== 'read')
           await client.query(
@@ -436,7 +449,15 @@ export function createTrust(options: {
           );
       });
       unchanged();
-      return { confirm: false, basis, ...revision, ...instructionChange };
+      return {
+        confirm: false,
+        basis,
+        ...revision,
+        ...instructionChange,
+        ...(grant
+          ? { dispatchLocal: builtin?.dispatch, validateWrite: builtin?.validateWrite }
+          : {}),
+      };
     }
     if (
       (['schedule', 'event'].includes(origin.source) || origin.scheduledResume) &&

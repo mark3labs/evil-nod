@@ -300,10 +300,8 @@ function contextSummary(settings: PermissionSettings) {
   return enabled.length ? 'Applies to: ' + enabled.join(', ') : 'All contexts use Standard';
 }
 
-function builtinOptions(ask: boolean) {
-  return (['standard', 'ask', 'deny'] as const)
-    .filter((value) => ask || value !== 'ask')
-    .map((value) => ({ value, label: labels[value] }));
+function builtinOptions(ask: boolean, auto: boolean) {
+  return policies.filter(({ value }) => (ask || value !== 'ask') && (auto || value !== 'auto'));
 }
 
 export function Builtins({ settings, edit }: Editor) {
@@ -323,7 +321,7 @@ export function Builtins({ settings, edit }: Editor) {
       <section className="account-region">
         <SettingRow
           label={contextSummary(settings)}
-          description="Operations inherit their group policy unless overridden. Always ask is available only for operations that support confirmation."
+          description="Operations inherit their group policy unless overridden. Auto-approve skips model review and confirmation for eligible operations. The model won’t check for conflicting instructions."
         >
           {account && (
             <Button variant="secondary" onClick={() => navigate('/evil-settings/builtins')}>
@@ -337,17 +335,22 @@ export function Builtins({ settings, edit }: Editor) {
         .map((group) => {
           const base = builtins[group.id] ?? 'standard';
           const ask = group.tools.every((tool) => tool.ask);
+          const auto = group.tools.some((tool) => tool.auto);
           const count = group.tools.filter((tool) => builtins[tool.id]).length;
           return (
             <section className="account-region" key={group.id}>
               <h3>{group.label}</h3>
               <SettingRow
                 label="Group policy"
-                description={!ask ? 'Not all operations support confirmation.' : undefined}
+                description={
+                  auto && !ask
+                    ? 'Group Auto-approve applies only to operations that offer it below.'
+                    : undefined
+                }
               >
                 <Select
                   aria-label={group.label + ' group policy'}
-                  options={builtinOptions(ask)}
+                  options={builtinOptions(ask, auto)}
                   value={base}
                   onValueChange={(value) =>
                     update(group.id, value === 'standard' ? 'inherit' : value)
@@ -367,14 +370,18 @@ export function Builtins({ settings, edit }: Editor) {
                         key={tool.id}
                         label={tool.label}
                         description={
-                          value ? labels[value] + ' · operation' : labels[base] + ' · group'
+                          value
+                            ? labels[value] + ' · operation'
+                            : base === 'auto' && !tool.auto
+                              ? 'Standard · not eligible for Auto-approve'
+                              : labels[base] + ' · group'
                         }
                       >
                         <Select
                           aria-label={group.label + ' · ' + tool.label}
                           options={[
                             { value: 'inherit' as const, label: labels.inherit },
-                            ...builtinOptions(tool.ask),
+                            ...builtinOptions(tool.ask, tool.auto),
                           ]}
                           value={value ?? 'inherit'}
                           onValueChange={(policy) => update(tool.id, policy)}

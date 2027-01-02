@@ -1823,6 +1823,100 @@ test(
           };
         },
       });
+      await t.test('built-in grants skip the model only for eligible operations', async () => {
+        const { builtinPermissions } = await import('../src/server/evil/builtins.ts');
+        const { createPermissionStore } = await import('../src/server/evil/permissions.ts');
+        const { turnOrigin } = await import('../src/server/approvals.ts');
+        const store = createPermissionStore(db.pool, ownerId);
+        await store.initialize();
+        const previous = await store.read();
+        let saved = await store.save(previous.revision, {
+          ...previous.settings,
+          builtins: {
+            browser: 'auto',
+            'browser.upload': 'ask',
+            'notification_preferences.update': 'auto',
+            'files.read': 'auto',
+            'chrome.click': 'auto',
+            'computer.press': 'auto',
+            'settings.limits_update': 'auto',
+            'schedule.pause': 'auto',
+          },
+        });
+        let reviews = 0;
+        const checker = createTrust({
+          pool: db.pool,
+          ownerId,
+          builtins: builtinPermissions(db.pool, ownerId, turnOrigin, thread.withTurnLock),
+          review: async () => {
+            reviews++;
+            return { run: false };
+          },
+        });
+        const turn = await begin('Synthetic browser operation');
+        try {
+          assert.equal(
+            (await checker.check(turn, 'NOD_browser', { step: 'click' })).confirm,
+            false,
+          );
+          assert.equal(
+            (await checker.check(turn, 'NOD_browser', { step: 'upload' })).confirm,
+            true,
+          );
+          assert.equal(reviews, 0);
+          assert.equal(
+            (
+              await checker.check(turn, 'NOD_notification_preferences_update', {
+                rules: 'Synthetic rule',
+              })
+            ).confirm,
+            true,
+          );
+          assert.equal(reviews, 1);
+          const writes = [
+            await checker.check(turn, 'NOD_limits_update', {}),
+            await checker.check(turn, 'NOD_schedule_pause', {}),
+          ];
+          const grants = [
+            await checker.check(turn, 'NOD_browser', { step: 'click' }),
+            await checker.check(turn, 'LOCAL_FILES_READ', { path: 'synthetic.txt' }),
+            await checker.check(turn, 'CHROME_CLICK', { target: 'synthetic' }),
+            await checker.check(turn, 'COMPUTER_PRESS', { target: 'synthetic' }),
+          ];
+          assert.equal(reviews, 1);
+          saved = await store.save(saved.revision, {
+            ...saved.settings,
+            builtins: {
+              browser: 'deny',
+              settings: 'deny',
+              schedule: 'deny',
+              'files.read': 'deny',
+              'chrome.click': 'deny',
+              'computer.press': 'deny',
+            },
+          });
+          for (const write of writes) {
+            assert.ok(!write.confirm && write.validateWrite);
+            await assert.rejects(thread.withTurnLock(turn.turnId, write.validateWrite), {
+              notRun: true,
+            });
+          }
+          for (const grant of grants) {
+            assert.ok(!grant.confirm && grant.dispatchLocal);
+            let started = false;
+            await assert.rejects(
+              grant.dispatchLocal(async () => {
+                started = true;
+              }),
+              { notRun: true },
+            );
+            assert.equal(started, false);
+          }
+        } finally {
+          await store.save(saved.revision, previous.settings);
+          await finish(turn.turnId, 'succeeded');
+        }
+      });
       await t.test(
         'e2e curators classify typed approval replies without a live model',
         async (t) => {

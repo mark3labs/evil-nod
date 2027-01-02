@@ -2092,7 +2092,10 @@ async function initializeApplication(
                     () => provenance.signal?.aborted === true,
                   )
                 : action === 'NOD_limits_update'
-                  ? withTurnLock(turnLock, (client) => ledger.setLimits(args, 'agent', client))
+                  ? withTurnLock(turnLock, async (client) => {
+                      await provenance.validateWrite?.(client);
+                      return ledger.setLimits(args, 'agent', client);
+                    })
                   : action === 'NOD_skill_add'
                     ? withTurnLock(turnLock, (client) => addedSkills.addDraft(args, client))
                     : scheduleWrite
@@ -2105,10 +2108,17 @@ async function initializeApplication(
                               );
                             return withTurnLock(
                               turnLock,
-                              (locked) =>
-                                personal.manage(action.slice('NOD_'.length), args, provenance, {
-                                  client: locked,
-                                }),
+                              async (locked) => {
+                                await provenance.validateWrite?.(locked);
+                                return personal.manage(
+                                  action.slice('NOD_'.length),
+                                  args,
+                                  provenance,
+                                  {
+                                    client: locked,
+                                  },
+                                );
+                              },
                               client,
                             );
                           },
@@ -2116,8 +2126,9 @@ async function initializeApplication(
                           provenance.signal,
                         )
                       : lockedWrite
-                        ? withTurnLock(turnLock, (client) =>
-                            personal.manage(action.slice('NOD_'.length), args, provenance, {
+                        ? withTurnLock(turnLock, async (client) => {
+                            await provenance.validateWrite?.(client);
+                            return personal.manage(action.slice('NOD_'.length), args, provenance, {
                               client,
                               ...(provenance.details?.currentNotificationRule === undefined
                                 ? {}
@@ -2129,8 +2140,8 @@ async function initializeApplication(
                               ...(provenance.details?.currentRules === undefined
                                 ? {}
                                 : { expectedRules: String(provenance.details.currentRules) }),
-                            }),
-                          )
+                            });
+                          })
                         : action.startsWith('NOD_')
                           ? personal.manage(action.slice('NOD_'.length), args, provenance)
                           : (async () => {
@@ -2881,6 +2892,7 @@ async function initializeApplication(
             priorMessageId,
             priorHandoff,
             sourcePrompt,
+            verdict.validateWrite,
           );
         }
         return tasks.execute(
@@ -2992,6 +3004,7 @@ async function initializeApplication(
           if (verdict.basis.kind === 'read') return 'run';
           const basis = verdict.basis;
           const allowed = {
+            dispatch: verdict.dispatchLocal,
             record: () =>
               ledger.action(turn.turnId, 'NOD_browser', basis, actionTarget('NOD_browser', args)),
           };
@@ -3227,7 +3240,10 @@ async function initializeApplication(
             allowed: !verdict.confirm,
             signal: options.signal,
             run: async () => {
-              const result = await chromeBrowser.execute(turn, action, prepared, options.signal);
+              const start = () => chromeBrowser.execute(turn, action, prepared, options.signal);
+              const result = await (!verdict.confirm && verdict.dispatchLocal
+                ? verdict.dispatchLocal(start)
+                : start());
               await ledger.action(
                 turn.turnId,
                 action,
@@ -3265,7 +3281,10 @@ async function initializeApplication(
             allowed: !verdict.confirm,
             signal: options.signal,
             run: async () => {
-              const result = await computerUse.execute(turn, action, prepared, options.signal);
+              const start = () => computerUse.execute(turn, action, prepared, options.signal);
+              const result = await (!verdict.confirm && verdict.dispatchLocal
+                ? verdict.dispatchLocal(start)
+                : start());
               await ledger.action(
                 turn.turnId,
                 action,
@@ -3316,6 +3335,7 @@ async function initializeApplication(
           binding: string | undefined,
           work: 'read' | 'background' | 'action',
           validate?: (client: import('pg').PoolClient) => Promise<void>,
+          dispatchLocal?: <T>(start: () => Promise<T>) => Promise<T>,
         ) => {
           try {
             return await integrations.execute(
@@ -3326,6 +3346,9 @@ async function initializeApplication(
               options.signal,
               binding,
               work,
+              false,
+              undefined,
+              dispatchLocal,
             );
           } catch (error) {
             if (scheduled && work === 'action' && sendsEmail(action)) {
@@ -3476,7 +3499,9 @@ async function initializeApplication(
           const { admit } = options;
           return approvals.request(turn, update, input, {
             allowed: !verdict.confirm,
-            ...(verdict.confirm ? {} : { basis: verdict.basis }),
+            ...(verdict.confirm
+              ? {}
+              : { basis: verdict.basis, validateWrite: verdict.validateWrite }),
             signal: options.signal,
             admit: admit && ((asks, read) => admit(asks, read, update)),
             details: {
@@ -3617,6 +3642,7 @@ async function initializeApplication(
               confirmationSession.executionBinding ?? permission?.binding,
               !verdict.confirm && verdict.basis.kind === 'read' ? readWork : 'action',
               validate,
+              verdict.confirm ? undefined : verdict.dispatchLocal,
             );
             await ledger.action(
               turn.turnId,

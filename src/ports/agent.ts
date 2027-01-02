@@ -245,7 +245,7 @@ export interface RuntimeContext {
   ): Promise<
     | 'run'
     | 'refused'
-    | { record(): Promise<void> }
+    | { record(): Promise<void>; dispatch?<T>(start: () => Promise<T>): Promise<T> }
     | { [appConfirmation]: string }
     | { result: unknown }
   >;

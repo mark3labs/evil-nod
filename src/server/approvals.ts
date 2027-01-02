@@ -41,6 +41,7 @@ export interface ApprovalExecutionContext {
   signal?: AbortSignal;
   details?: Record<string, unknown>;
   expectedRevision?: number;
+  validateWrite?: (client: PoolClient) => Promise<void>;
   basis?: TrustBasis;
   instructionChange?: InstructionChange;
 }
@@ -413,6 +414,7 @@ export async function createApprovals(
       admit?: (asks: boolean, read?: boolean) => Promise<void>;
       validate?: (client: PoolClient) => Promise<void>;
       expectedRevision?: number;
+      validateWrite?: ApprovalExecutionContext['validateWrite'];
       basis?: TrustBasis;
       instructionChange?: InstructionChange;
       presentation?: ApprovalPresentation;
@@ -901,6 +903,7 @@ export async function createApprovals(
       ...(options.details ? { details: actionDetails(options.details) } : {}),
       ...(expectedRevision === undefined ? {} : { expectedRevision }),
       ...(allowed && options.basis ? { basis: options.basis } : {}),
+      ...(allowed && options.validateWrite ? { validateWrite: options.validateWrite } : {}),
       ...(instructionChange ? { instructionChange: instructionChange } : {}),
     });
   }

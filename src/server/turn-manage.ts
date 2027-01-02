@@ -117,7 +117,7 @@ export function createTurnManage(options: {
         ...provenance,
         signal,
         allowed: !verdict.confirm,
-        ...(verdict.confirm ? {} : { basis: verdict.basis }),
+        ...(verdict.confirm ? {} : { basis: verdict.basis, validateWrite: verdict.validateWrite }),
         admit,
         details: {
           current: await ledger.limits(),
@@ -177,7 +177,7 @@ export function createTurnManage(options: {
         ...provenance,
         signal,
         allowed: !verdict.confirm,
-        ...(verdict.confirm ? {} : { basis: verdict.basis }),
+        ...(verdict.confirm ? {} : { basis: verdict.basis, validateWrite: verdict.validateWrite }),
         admit,
         instructionChange: verdict.instructionChange,
         expectedRevision: prepared?.revision,

@@ -8,6 +8,7 @@ function group(id: string, label: string, direct: string[], confirmable: string[
       id: `${id}.${name}`,
       label: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '),
       ask: confirmable.includes(name),
+      auto: confirmable.includes(name) && !(id === 'schedule' && name === 'create'),
     })),
   };
 }
@@ -66,22 +67,20 @@ export const builtinGroups = [
   group('settings', 'Nod settings', [], ['model_select', 'limits_update']),
 ];
 
+const policy = z.enum(['standard', 'auto', 'ask', 'deny']);
 const supported = new Map(
   builtinGroups.flatMap(({ id, tools }) => [
-    [id, tools.every((tool) => tool.ask)] as const,
-    ...tools.map((tool) => [tool.id, tool.ask] as const),
+    [id, { ask: tools.every((tool) => tool.ask), auto: tools.some((tool) => tool.auto) }] as const,
+    ...tools.map((tool) => [tool.id, tool] as const),
   ]),
 );
-const builtins = z
-  .record(
-    z.string().refine((key) => supported.has(key)),
-    z.enum(['standard', 'ask', 'deny']),
-  )
-  .refine((values) =>
-    Object.entries(values).every(([key, value]) => value !== 'ask' || supported.get(key)),
-  );
+const builtins = z.record(z.string(), policy).refine((values) =>
+  Object.entries(values).every(([key, value]) => {
+    const modes = supported.get(key);
+    return modes && (value === 'standard' || value === 'deny' || modes[value]);
+  }),
+);
 
-const policy = z.enum(['standard', 'auto', 'ask', 'deny']);
 const override = policy.or(z.literal('inherit'));
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 
