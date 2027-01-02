@@ -3227,7 +3227,10 @@ async function initializeApplication(
             allowed: !verdict.confirm,
             signal: options.signal,
             run: async () => {
-              const result = await chromeBrowser.execute(turn, action, prepared, options.signal);
+              const start = () => chromeBrowser.execute(turn, action, prepared, options.signal);
+              const result = await (!verdict.confirm && verdict.dispatchLocal
+                ? verdict.dispatchLocal(start)
+                : start());
               await ledger.action(
                 turn.turnId,
                 action,
@@ -3265,7 +3268,10 @@ async function initializeApplication(
             allowed: !verdict.confirm,
             signal: options.signal,
             run: async () => {
-              const result = await computerUse.execute(turn, action, prepared, options.signal);
+              const start = () => computerUse.execute(turn, action, prepared, options.signal);
+              const result = await (!verdict.confirm && verdict.dispatchLocal
+                ? verdict.dispatchLocal(start)
+                : start());
               await ledger.action(
                 turn.turnId,
                 action,

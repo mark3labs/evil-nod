@@ -1837,6 +1837,8 @@ test(
             'browser.upload': 'ask',
             'notification_preferences.update': 'auto',
             'files.read': 'auto',
+            'chrome.click': 'auto',
+            'computer.press': 'auto',
           },
         });
         let reviews = 0;
@@ -1869,20 +1871,27 @@ test(
             true,
           );
           assert.equal(reviews, 1);
-          const read = await checker.check(turn, 'LOCAL_FILES_READ', { path: 'synthetic.txt' });
-          assert.ok(!read.confirm && read.dispatchLocal);
+          const grants = [
+            await checker.check(turn, 'LOCAL_FILES_READ', { path: 'synthetic.txt' }),
+            await checker.check(turn, 'CHROME_CLICK', { target: 'synthetic' }),
+            await checker.check(turn, 'COMPUTER_PRESS', { target: 'synthetic' }),
+          ];
+          assert.equal(reviews, 1);
           saved = await store.save(saved.revision, {
             ...saved.settings,
-            builtins: { 'files.read': 'deny' },
+            builtins: { 'files.read': 'deny', 'chrome.click': 'deny', 'computer.press': 'deny' },
           });
-          let started = false;
-          await assert.rejects(
-            read.dispatchLocal(async () => {
-              started = true;
-            }),
-            { notRun: true },
-          );
-          assert.equal(started, false);
+          for (const grant of grants) {
+            assert.ok(!grant.confirm && grant.dispatchLocal);
+            let started = false;
+            await assert.rejects(
+              grant.dispatchLocal(async () => {
+                started = true;
+              }),
+              { notRun: true },
+            );
+            assert.equal(started, false);
+          }
         } finally {
           await store.save(saved.revision, previous.settings);
           await finish(turn.turnId, 'succeeded');

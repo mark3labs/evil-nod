@@ -453,7 +453,7 @@ export function createTrust(options: {
         basis,
         ...revision,
         ...instructionChange,
-        ...(grant && action.startsWith('LOCAL_FILES_') ? { dispatchLocal: builtin?.dispatch } : {}),
+        ...(grant ? { dispatchLocal: builtin?.dispatch } : {}),
       };
     }
     if (
